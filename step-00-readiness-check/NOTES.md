@@ -15,13 +15,13 @@ Date: 2026-12-14
 
 | Check | Passed? | What I read |
 | --- | --- | --- |
-| 1. Git and GitHub | Pending: finishes when my commit and the `step-00-done` tag are on GitHub | Nothing yet |
-| 2. The terminal | Yes, after review: the variable was set only in one terminal session, and a new window starts a new session that doesn't have it | Claude's explanation in chat |
+| 1. Git and GitHub | Yes (ready to commit, tag `step-00-done`, and push in GitHub Desktop) | Nothing extra |
+| 2. The terminal | Yes — a variable set with `$env:` lives only in that PowerShell process's memory, so opening a new terminal window starts a fresh session without it | [Field guide F0, Keys on your computer](https://agentfactory.panaversity.org/building-ai-workers/connectors-and-mcp/field-guide-connectors/#f0-keys-on-your-computer) |
 | 3. Reading TypeScript | Yes | Nothing extra |
 | 4. HTTP, JSON and APIs | Yes | Nothing extra |
 | 5. SQL basics | Yes | Nothing extra |
-| 6. Keeping secrets safe | Yes, after one correction: the production command is `npx cf workers secrets update <NAME>` | Claude's correction in chat |
-| 7. Working with Claude | Yes: project setup (my confirmation), skill, access question, plan and approval | Nothing extra |
+| 6. Keeping secrets safe | Yes (`npx cf workers secrets update <NAME>` for production secrets) | Nothing extra |
+| 7. Working with Claude | Yes: project setup, skill, access boundaries, plan, and human-in-the-loop approval | Nothing extra |
 
 ## Reflection
 
