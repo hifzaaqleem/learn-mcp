@@ -1,0 +1,132 @@
+import { env, exports } from "cloudflare:workers";
+import { beforeEach, expect, it } from "vitest";
+import type { Note, NoteSummary } from "../src/notes.ts";
+import { createServer } from "../src/server.ts";
+
+interface ToolCallReply<T> {
+	id: number;
+	result: { isError?: boolean; content: { text: string }[]; structuredContent: T };
+}
+
+// One tools/call request as the 2026-07-28 spec sends it: no handshake and no
+// session, so the protocol version and client details travel with the request.
+async function send(name: string, args: object, id = 1): Promise<Response> {
+	return exports.default.fetch("http://localhost/mcp", {
+		method: "POST",
+		headers: {
+			// A real HTTP request always has Host. One built inside a test doesn't,
+			// and the handler refuses requests without it.
+			host: "localhost",
+			"content-type": "application/json",
+			accept: "application/json, text/event-stream",
+			"mcp-protocol-version": "2026-07-28",
+			"mcp-method": "tools/call",
+			"mcp-name": name,
+		},
+		body: JSON.stringify({
+			jsonrpc: "2.0",
+			id,
+			method: "tools/call",
+			params: {
+				name,
+				arguments: args,
+				_meta: {
+					"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+					"io.modelcontextprotocol/clientInfo": { name: "test", version: "1.0.0" },
+					"io.modelcontextprotocol/clientCapabilities": {},
+				},
+			},
+		}),
+	});
+}
+
+async function callTool<T>(name: string, args: object, id = 1): Promise<ToolCallReply<T>> {
+	const response = await send(name, args, id);
+	expect(response.status, await response.clone().text()).toBe(200);
+	return response.json();
+}
+
+interface NotePage {
+	notes: NoteSummary[];
+	nextCursor?: string;
+}
+
+const UNKNOWN_ID = "1234567890123-abcdef01";
+
+// The simulated namespace, never the real one.
+beforeEach(async () => {
+	const { keys } = await env.NOTES.list();
+	await Promise.all(keys.map((key) => env.NOTES.delete(key.name)));
+});
+
+it("builds a new server every time the factory is called", () => {
+	expect(createServer(env.NOTES)).not.toBe(createServer(env.NOTES));
+});
+
+it("creates, reads, lists and deletes a note", async () => {
+	const input = { title: "Karachi Foods: price list", body: "Ali wants it on Friday", tag: "call" };
+	const created = await callTool<NoteSummary>("create_note", input);
+	const { id } = created.result.structuredContent;
+
+	const read = await callTool<Note>("get_note", { id });
+	expect(read.result.structuredContent).toMatchObject({ id, ...input });
+
+	const listed = await callTool<NotePage>("list_notes", {});
+	expect(listed.result.structuredContent.notes).toEqual([created.result.structuredContent]);
+
+	const deleted = await callTool("delete_note", { id });
+	expect(deleted.result.structuredContent).toEqual({ id, title: input.title });
+	expect((await callTool("get_note", { id })).result.isError).toBe(true);
+});
+
+it("lists the newest note first, one page at a time", async () => {
+	for (const title of ["first", "second", "third"]) {
+		await callTool("create_note", { title, body: "text" });
+		// IDs order notes by millisecond, so make sure the next one is later.
+		await new Promise((resolve) => setTimeout(resolve, 5));
+	}
+
+	const page1 = (await callTool<NotePage>("list_notes", { limit: 2 })).result.structuredContent;
+	expect(page1.notes.map((note) => note.title)).toEqual(["third", "second"]);
+
+	const page2 = (await callTool<NotePage>("list_notes", { limit: 2, cursor: page1.nextCursor }))
+		.result.structuredContent;
+	expect(page2.notes.map((note) => note.title)).toEqual(["first"]);
+	expect(page2.nextCursor).toBeUndefined();
+});
+
+it("keeps 20 concurrent create_note calls apart", async () => {
+	const titles = Array.from({ length: 20 }, (_, i) => `Customer ${i}`);
+	const replies = await Promise.all(
+		titles.map((title, i) => callTool<NoteSummary>("create_note", { title, body: "text" }, i)),
+	);
+
+	replies.forEach((reply, i) => {
+		expect(reply.id).toBe(i);
+		expect(reply.result.structuredContent.title).toBe(`Customer ${i}`);
+	});
+	expect(new Set(replies.map((reply) => reply.result.structuredContent.id)).size).toBe(20);
+});
+
+it.each(["get_note", "delete_note"])("%s points to list_notes for an unknown ID", async (tool) => {
+	const { result } = await callTool(tool, { id: UNKNOWN_ID });
+	expect(result.isError).toBe(true);
+	expect(result.content[0]?.text).toContain("list_notes");
+});
+
+it.each([
+	["create_note", { title: "No body" }],
+	["create_note", { title: "   ", body: "text" }],
+	["create_note", { title: "x".repeat(101), body: "text" }],
+	["create_note", { title: "t", body: "x".repeat(5001) }],
+	["create_note", { title: "t", body: "text", tag: "urgent" }],
+	["list_notes", { limit: 51 }],
+	["get_note", { id: "the Karachi one" }],
+])("%s refuses invalid input %#", async (tool, args) => {
+	const reply = (await (await send(tool, args)).json()) as {
+		error?: object;
+		result?: { isError?: boolean };
+	};
+	expect(reply.error !== undefined || reply.result?.isError === true).toBe(true);
+	expect((await env.NOTES.list()).keys).toEqual([]);
+});
