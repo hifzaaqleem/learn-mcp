@@ -43,7 +43,7 @@ export function createServer(kv: KVNamespace): McpServer {
 		{
 			title: "List notes",
 			description:
-				"List saved customer account notes, newest first. Use when the user asks what notes they have, or to find the ID of a note they describe. Returns each note's ID, title, tag and creation time, not its text: use get_note for that. A note created in the last minute may not appear yet.",
+				"List saved customer account notes, newest first. Use when the user asks what notes they have, or to find the ID of a note they describe. Returns each note's ID, title, tag and creation time, not its text: use get_note for that. Changes can take a minute to show: a note just created may be missing, and one just deleted may still be listed.",
 			inputSchema: z.object({
 				limit: z
 					.number()
