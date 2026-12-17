@@ -1,5 +1,7 @@
 import { env, exports } from "cloudflare:workers";
-import { beforeEach, expect, it } from "vitest";
+import { createMcpHandler } from "agents/mcp/server";
+import { createExecutionContext } from "cloudflare:test";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { Note, NoteSummary } from "../src/notes.ts";
 import { createServer } from "../src/server.ts";
 
@@ -14,8 +16,10 @@ async function sendRequest(
 	method: string,
 	params: { name?: string; arguments?: object },
 	id = 1,
+	fetcher: (request: Request) => Response | Promise<Response> = (request) =>
+		exports.default.fetch(request),
 ): Promise<Response> {
-	return exports.default.fetch("http://localhost/mcp", {
+	const request = new Request("http://localhost/mcp", {
 		method: "POST",
 		headers: {
 			// A real HTTP request always has Host. One built inside a test doesn't,
@@ -41,6 +45,7 @@ async function sendRequest(
 			},
 		}),
 	});
+	return fetcher(request);
 }
 
 function send(name: string, args: object, id = 1): Promise<Response> {
@@ -151,18 +156,59 @@ it.each(["get_note", "delete_note"])("%s points to list_notes for an unknown ID"
 });
 
 it.each([
-	["create_note", { title: "No body" }],
-	["create_note", { title: "   ", body: "text" }],
-	["create_note", { title: "x".repeat(101), body: "text" }],
-	["create_note", { title: "t", body: "x".repeat(5001) }],
-	["create_note", { title: "t", body: "text", tag: "urgent" }],
-	["list_notes", { limit: 51 }],
-	["get_note", { id: "the Karachi one" }],
-])("%s refuses invalid input %#", async (tool, args) => {
-	const reply = (await (await send(tool, args)).json()) as {
-		error?: object;
-		result?: { isError?: boolean };
-	};
-	expect(reply.error !== undefined || reply.result?.isError === true).toBe(true);
+	["create_note", { title: "No body" }, "body"],
+	["create_note", { title: "   ", body: "text" }, "title: Must not be blank"],
+	["create_note", { title: "t", body: " " }, "body: Must not be blank"],
+	["create_note", { title: "x".repeat(101), body: "text" }, "<=100 characters"],
+	["create_note", { title: "t", body: "x".repeat(5001) }, "<=5000 characters"],
+	["create_note", { title: "t", body: "text", tag: "urgent" }, "follow-up"],
+	["list_notes", { limit: 51 }, "<=50"],
+	["get_note", { id: "the Karachi one" }, "Use list_notes"],
+	["delete_note", { id: "the Karachi one" }, "Use list_notes"],
+])("%s explains invalid input %#", async (tool, args, hint) => {
+	const { result } = await callTool(tool, args);
+	expect(result.isError).toBe(true);
+	expect(result.content[0]?.text).toContain(hint);
 	expect((await env.NOTES.list()).keys).toEqual([]);
+});
+
+it("doesn't report a wrong cursor as having no notes", async () => {
+	await callTool("create_note", { title: "t", body: "text" });
+	const { result } = await callTool("list_notes", { cursor: "not-a-cursor" });
+	expect(result.content[0]?.text).toContain("without a cursor");
+	expect(result.content[0]?.text).not.toContain("No notes found");
+});
+
+it("hides the details of a damaged note", async () => {
+	await env.NOTES.put(`note:${UNKNOWN_ID}`, "{broken");
+	const log = vi.spyOn(console, "error").mockImplementation(() => {});
+	const { result } = await callTool("get_note", { id: UNKNOWN_ID });
+	log.mockRestore();
+	expect(result.isError).toBe(true);
+	expect(result.content[0]?.text).toContain("Could not read note");
+	expect(result.content[0]?.text).not.toContain("JSON");
+});
+
+it.each([
+	["list_notes", {}, "Try once more"],
+	["list_notes", { cursor: "abc" }, "without a cursor"],
+	["get_note", { id: UNKNOWN_ID }, "Try once more"],
+	["create_note", { title: "t", body: "text" }, "Check with list_notes"],
+	["delete_note", { id: UNKNOWN_ID }, "safe to try once more"],
+])("%s says what to do when storage fails %#", async (tool, args, hint) => {
+	const fail = () => Promise.reject(new Error("KV internal detail"));
+	const brokenKv = { list: fail, get: fail, put: fail, delete: fail } as unknown as KVNamespace;
+	const handler = createMcpHandler(() => createServer(brokenKv));
+	const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+	const response = await sendRequest("tools/call", { name: tool, arguments: args }, 1, (request) =>
+		handler(request, env, createExecutionContext()),
+	);
+	const { result } = (await response.json()) as ToolCallReply<unknown>;
+
+	expect(log).toHaveBeenCalledOnce();
+	log.mockRestore();
+	expect(result.isError).toBe(true);
+	expect(result.content[0]?.text).toContain(hint);
+	expect(result.content[0]?.text).not.toContain("KV internal detail");
 });

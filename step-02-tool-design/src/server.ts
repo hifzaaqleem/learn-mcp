@@ -14,16 +14,23 @@ import {
 const idInput = noteIdSchema.describe("Note ID exactly as returned by list_notes or create_note");
 
 // A tool error, not a thrown one, so the model can read it and try again.
+// Input that breaks a schema never gets this far: the SDK returns it as a tool
+// error too, naming the field and using any message set in the schema.
+function toolError(text: string) {
+	return { isError: true, content: [{ type: "text" as const, text }] };
+}
+
 function noteNotFound(id: string) {
-	return {
-		isError: true,
-		content: [
-			{
-				type: "text" as const,
-				text: `No note has the ID "${id}". Use list_notes to find valid IDs.`,
-			},
-		],
-	};
+	return toolError(
+		`No note has the ID "${id}". It may have been deleted. Use list_notes to find valid IDs.`,
+	);
+}
+
+// For when KV itself fails. The cause goes to the Worker's logs, and the model
+// gets a message that says what to do next.
+function storageError(tool: string, error: unknown, text: string) {
+	console.error(`${tool}: notes storage failed`, error);
+	return toolError(text);
 }
 
 // The handler calls this for every request, so no server or tool state outlives a request.
@@ -59,9 +66,27 @@ export function createServer(kv: KVNamespace): McpServer {
 			annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		},
 		async ({ limit, cursor }) => {
-			const result = await listNotes(kv, limit, cursor);
+			let result: Awaited<ReturnType<typeof listNotes>>;
+			try {
+				result = await listNotes(kv, limit, cursor);
+			} catch (error) {
+				return storageError(
+					"list_notes",
+					error,
+					cursor
+						? "Could not read that page of notes. The cursor may be wrong or expired: call list_notes again without a cursor to start from the first page."
+						: "Could not read the notes just now. Try once more. If it fails again, tell the user the notes are temporarily unavailable, not that they have none.",
+				);
+			}
 			const lines = result.notes.map((note) => `- ${note.title} [${note.tag}] (ID ${note.id})`);
-			if (result.notes.length === 0) lines.push("No notes found.");
+			if (result.notes.length === 0) {
+				// KV can answer a wrong cursor with an empty page, so don't claim there are no notes.
+				lines.push(
+					cursor
+						? "No notes on this page. If you expected more, the cursor may be wrong: call list_notes again without a cursor."
+						: "No notes found.",
+				);
+			}
 			if (result.nextCursor) lines.push(`More notes: call again with cursor "${result.nextCursor}".`);
 			return {
 				content: [{ type: "text", text: lines.join("\n") }],
@@ -81,7 +106,16 @@ export function createServer(kv: KVNamespace): McpServer {
 			annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		},
 		async ({ id }) => {
-			const note = await getNote(kv, id);
+			let note: Awaited<ReturnType<typeof getNote>>;
+			try {
+				note = await getNote(kv, id);
+			} catch (error) {
+				return storageError(
+					"get_note",
+					error,
+					`Could not read note "${id}" just now. Try once more. If it fails again, tell the user this note can't be read at the moment.`,
+				);
+			}
 			if (!note) return noteNotFound(id);
 			return {
 				content: [
@@ -102,13 +136,13 @@ export function createServer(kv: KVNamespace): McpServer {
 				title: z
 					.string()
 					.trim()
-					.min(1)
+					.min(1, "Must not be blank. Give a short title that names the customer.")
 					.max(100)
 					.describe("Short title that names the customer, for example: Karachi Foods: price list"),
 				body: z
 					.string()
 					.trim()
-					.min(1)
+					.min(1, "Must not be blank. Ask the user what the note should say.")
 					.max(5000)
 					.describe("The note's text, with the facts the user gave. Up to 5000 characters."),
 				tag: z
@@ -127,7 +161,17 @@ export function createServer(kv: KVNamespace): McpServer {
 			},
 		},
 		async (input) => {
-			const note = await createNote(kv, input);
+			let note: Awaited<ReturnType<typeof createNote>>;
+			try {
+				note = await createNote(kv, input);
+			} catch (error) {
+				// Trying again blindly could save the note twice.
+				return storageError(
+					"create_note",
+					error,
+					"Could not confirm that the note was saved. Check with list_notes before trying again, so it isn't saved twice. If it keeps failing, tell the user the note was not saved.",
+				);
+			}
 			return {
 				content: [{ type: "text", text: `Created note "${note.title}" (ID ${note.id}).` }],
 				structuredContent: note,
@@ -151,7 +195,16 @@ export function createServer(kv: KVNamespace): McpServer {
 			},
 		},
 		async ({ id }) => {
-			const note = await deleteNote(kv, id);
+			let note: Awaited<ReturnType<typeof deleteNote>>;
+			try {
+				note = await deleteNote(kv, id);
+			} catch (error) {
+				return storageError(
+					"delete_note",
+					error,
+					`Could not confirm that note "${id}" was deleted. It is safe to try once more. If it fails again, tell the user the note may still exist.`,
+				);
+			}
 			if (!note) return noteNotFound(id);
 			return {
 				content: [{ type: "text", text: `Deleted note "${note.title}" (ID ${id}).` }],

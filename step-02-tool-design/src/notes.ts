@@ -2,7 +2,12 @@ import { z } from "zod";
 
 export const NOTE_TAGS = ["call", "meeting", "follow-up", "general"] as const;
 
-export const noteIdSchema = z.string().regex(/^\d{13}-[0-9a-f]{8}$/);
+export const noteIdSchema = z
+	.string()
+	.regex(
+		/^\d{13}-[0-9a-f]{8}$/,
+		"Not a note ID. IDs look like 8234567890123-1a2b3c4d, not like a title. Use list_notes to find the ID.",
+	);
 
 export const noteSummarySchema = z.object({
 	id: noteIdSchema,
@@ -34,8 +39,9 @@ export async function listNotes(kv: KVNamespace, limit: number, cursor?: string)
 	};
 }
 
-export function getNote(kv: KVNamespace, id: string): Promise<Note | null> {
-	return kv.get<Note>(PREFIX + id, "json");
+export async function getNote(kv: KVNamespace, id: string): Promise<Note | null> {
+	const stored = await kv.get(PREFIX + id, "json");
+	return stored === null ? null : noteSchema.parse(stored);
 }
 
 export async function createNote(
