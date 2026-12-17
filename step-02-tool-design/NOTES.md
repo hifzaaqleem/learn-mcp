@@ -59,8 +59,6 @@ Practice: 1 B, 2 A, 3 C, 4 D, 5 A, 6 B, 7 D, 8 A, 9 C, 10 D, 11 A, 12 C, 13 D, 1
 
 ## Reflection
 
-<!-- DRAFT: rewrite these three lines in your own words, then delete this comment. -->
-
 - **What I learned:** The model never sees my code. It picks a tool from its name, description and inputs, so clear wording matters. ChatGPT found my notes from "What customer notes do I have?" without me choosing the app.
 - **What was hard and how I got past it:** At first Claude said it had my notes, but it had only written them in the chat. The step 02 connector wasn't added yet. After I added it with the `/mcp` URL and started a new chat, Claude used `create_note` and I could see the saved note's ID.
 - **What I will learn next on my own:** How MCP resources and prompts differ from tools, and when to use each one, before I start step 03.
