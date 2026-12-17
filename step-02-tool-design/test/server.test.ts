@@ -8,9 +8,13 @@ interface ToolCallReply<T> {
 	result: { isError?: boolean; content: { text: string }[]; structuredContent: T };
 }
 
-// One tools/call request as the 2026-07-28 spec sends it: no handshake and no
+// One request as the 2026-07-28 spec sends it: no handshake and no
 // session, so the protocol version and client details travel with the request.
-async function send(name: string, args: object, id = 1): Promise<Response> {
+async function sendRequest(
+	method: string,
+	params: { name?: string; arguments?: object },
+	id = 1,
+): Promise<Response> {
 	return exports.default.fetch("http://localhost/mcp", {
 		method: "POST",
 		headers: {
@@ -20,16 +24,15 @@ async function send(name: string, args: object, id = 1): Promise<Response> {
 			"content-type": "application/json",
 			accept: "application/json, text/event-stream",
 			"mcp-protocol-version": "2026-07-28",
-			"mcp-method": "tools/call",
-			"mcp-name": name,
+			"mcp-method": method,
+			...(params.name ? { "mcp-name": params.name } : {}),
 		},
 		body: JSON.stringify({
 			jsonrpc: "2.0",
 			id,
-			method: "tools/call",
+			method,
 			params: {
-				name,
-				arguments: args,
+				...params,
 				_meta: {
 					"io.modelcontextprotocol/protocolVersion": "2026-07-28",
 					"io.modelcontextprotocol/clientInfo": { name: "test", version: "1.0.0" },
@@ -38,6 +41,10 @@ async function send(name: string, args: object, id = 1): Promise<Response> {
 			},
 		}),
 	});
+}
+
+function send(name: string, args: object, id = 1): Promise<Response> {
+	return sendRequest("tools/call", { name, arguments: args }, id);
 }
 
 async function callTool<T>(name: string, args: object, id = 1): Promise<ToolCallReply<T>> {
@@ -63,6 +70,32 @@ it("builds a new server every time the factory is called", () => {
 	expect(createServer(env.NOTES)).not.toBe(createServer(env.NOTES));
 });
 
+it("tells clients which tools only read and which one deletes", async () => {
+	const response = await sendRequest("tools/list", {});
+	const { result } = (await response.json()) as {
+		result: {
+			tools: {
+				name: string;
+				outputSchema?: object;
+				annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+			}[];
+		};
+	};
+
+	const hints = result.tools.map(({ name, annotations }) => [
+		name,
+		annotations?.readOnlyHint,
+		annotations?.destructiveHint,
+	]);
+	expect(hints.sort()).toEqual([
+		["create_note", false, false],
+		["delete_note", false, true],
+		["get_note", true, false],
+		["list_notes", true, false],
+	]);
+	expect(result.tools.every((tool) => tool.outputSchema)).toBe(true);
+});
+
 it("creates, reads, lists and deletes a note", async () => {
 	const input = { title: "Karachi Foods: price list", body: "Ali wants it on Friday", tag: "call" };
 	const created = await callTool<NoteSummary>("create_note", input);
@@ -75,6 +108,9 @@ it("creates, reads, lists and deletes a note", async () => {
 	expect(listed.result.structuredContent.notes).toEqual([created.result.structuredContent]);
 
 	const deleted = await callTool("delete_note", { id });
+	for (const reply of [created, read, listed, deleted]) {
+		expect(reply.result.content[0]?.text).toContain(input.title);
+	}
 	expect(deleted.result.structuredContent).toEqual({ id, title: input.title });
 	expect((await callTool("get_note", { id })).result.isError).toBe(true);
 });
