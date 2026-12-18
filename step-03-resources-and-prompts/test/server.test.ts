@@ -2,6 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { createMcpHandler } from "agents/mcp/server";
 import { createExecutionContext } from "cloudflare:test";
 import { beforeEach, expect, it, vi } from "vitest";
+import worker from "../src/index.ts";
 import type { Note, NoteSummary } from "../src/notes.ts";
 import { createServer } from "../src/server.ts";
 
@@ -14,7 +15,7 @@ interface ToolCallReply<T> {
 // session, so the protocol version and client details travel with the request.
 async function sendRequest(
 	method: string,
-	params: { name?: string; arguments?: object },
+	params: { name?: string; uri?: string; arguments?: object; notifications?: object },
 	id = 1,
 	fetcher: (request: Request) => Response | Promise<Response> = (request) =>
 		exports.default.fetch(request),
@@ -29,7 +30,7 @@ async function sendRequest(
 			accept: "application/json, text/event-stream",
 			"mcp-protocol-version": "2026-07-28",
 			"mcp-method": method,
-			...(params.name ? { "mcp-name": params.name } : {}),
+			...((params.name ?? params.uri) ? { "mcp-name": params.name ?? params.uri } : {}),
 		},
 		body: JSON.stringify({
 			jsonrpc: "2.0",
@@ -72,7 +73,8 @@ beforeEach(async () => {
 });
 
 it("builds a new server every time the factory is called", () => {
-	expect(createServer(env.NOTES)).not.toBe(createServer(env.NOTES));
+	const create = () => createServer(env.NOTES, () => {});
+	expect(create()).not.toBe(create());
 });
 
 it("tells clients which tools only read and which one deletes", async () => {
@@ -189,6 +191,14 @@ it("hides the details of a damaged note", async () => {
 	expect(result.content[0]?.text).not.toContain("JSON");
 });
 
+const failKv = () => Promise.reject(new Error("KV internal detail"));
+const brokenKv = {
+	list: failKv,
+	get: failKv,
+	put: failKv,
+	delete: failKv,
+} as unknown as KVNamespace;
+
 it.each([
 	["list_notes", {}, "Try once more"],
 	["list_notes", { cursor: "abc" }, "without a cursor"],
@@ -196,9 +206,8 @@ it.each([
 	["create_note", { title: "t", body: "text" }, "Check with list_notes"],
 	["delete_note", { id: UNKNOWN_ID }, "safe to try once more"],
 ])("%s says what to do when storage fails %#", async (tool, args, hint) => {
-	const fail = () => Promise.reject(new Error("KV internal detail"));
-	const brokenKv = { list: fail, get: fail, put: fail, delete: fail } as unknown as KVNamespace;
-	const handler = createMcpHandler(() => createServer(brokenKv));
+	const onNotesChanged = vi.fn();
+	const handler = createMcpHandler(() => createServer(brokenKv, onNotesChanged));
 	const log = vi.spyOn(console, "error").mockImplementation(() => {});
 
 	const response = await sendRequest("tools/call", { name: tool, arguments: args }, 1, (request) =>
@@ -211,4 +220,150 @@ it.each([
 	expect(result.isError).toBe(true);
 	expect(result.content[0]?.text).toContain(hint);
 	expect(result.content[0]?.text).not.toContain("KV internal detail");
+	expect(onNotesChanged).not.toHaveBeenCalled();
+});
+
+interface ResourceReply {
+	result?: {
+		resources?: { uri: string; name: string; mimeType?: string }[];
+		resourceTemplates?: { uriTemplate: string }[];
+		contents?: { uri: string; mimeType?: string; text: string }[];
+	};
+	error?: { code: number; message: string };
+}
+
+async function sendResource(method: string, params: { uri?: string } = {}): Promise<ResourceReply> {
+	return (await sendRequest(method, params)).json();
+}
+
+it("lists each note as a resource and reads its text", async () => {
+	const input = { title: "Karachi Foods: price list", body: "Ali wants it on Friday", tag: "call" };
+	const created = await callTool<NoteSummary>("create_note", input);
+	const uri = `note://${created.result.structuredContent.id}`;
+
+	const templates = await sendResource("resources/templates/list");
+	expect(templates.result?.resourceTemplates).toMatchObject([{ uriTemplate: "note://{id}" }]);
+
+	const listed = await sendResource("resources/list");
+	expect(listed.result?.resources).toMatchObject([
+		{ uri, name: input.title, mimeType: "text/plain" },
+	]);
+	// The list is for choosing a note, so it must not carry the text.
+	expect(JSON.stringify(listed)).not.toContain(input.body);
+
+	const read = await sendResource("resources/read", { uri });
+	expect(read.result?.contents).toMatchObject([{ uri, mimeType: "text/plain" }]);
+	expect(read.result?.contents?.[0]?.text).toContain(input.title);
+	expect(read.result?.contents?.[0]?.text).toContain(input.body);
+});
+
+it.each([`note://${UNKNOWN_ID}`, "note://the-karachi-one", "other://1"])(
+	"answers not found for %s",
+	async (uri) => {
+		const { error } = await sendResource("resources/read", { uri });
+		expect(error?.code).toBe(-32602);
+		expect(error?.message).toContain("not found");
+	},
+);
+
+it.each([
+	["resources/list", {}],
+	["resources/read", { uri: `note://${UNKNOWN_ID}` }],
+])("%s hides the details when storage fails", async (method, params) => {
+	const handler = createMcpHandler(() => createServer(brokenKv, () => {}));
+	const log = vi.spyOn(console, "error").mockImplementation(() => {});
+	const response = await sendRequest(method, params, 1, (request) =>
+		handler(request, env, createExecutionContext()),
+	);
+	const { error } = (await response.json()) as ResourceReply;
+
+	expect(log).toHaveBeenCalledOnce();
+	log.mockRestore();
+	expect(error?.code).toBe(-32603);
+	expect(error?.message).not.toContain("KV internal detail");
+});
+
+interface PromptReply {
+	result?: {
+		prompts?: { name: string; arguments?: { name: string; required?: boolean }[] }[];
+		messages?: { role: string; content: { text: string } }[];
+	};
+	error?: { code: number; message: string };
+}
+
+async function getSummaryPrompt(args?: object): Promise<PromptReply> {
+	const params = { name: "summarize_notes", ...(args && { arguments: args }) };
+	return (await sendRequest("prompts/get", params)).json();
+}
+
+it("offers one prompt, with an optional tag", async () => {
+	const { result } = (await (await sendRequest("prompts/list", {})).json()) as PromptReply;
+	expect(result?.prompts).toMatchObject([
+		{ name: "summarize_notes", arguments: [{ name: "tag", required: false }] },
+	]);
+});
+
+it("asks for the last 7 days using the notes tools and resources", async () => {
+	const before = Date.now();
+	const { result } = await getSummaryPrompt();
+	const after = Date.now();
+
+	expect(result?.messages).toHaveLength(1);
+	expect(result?.messages?.[0]?.role).toBe("user");
+	const text = result?.messages?.[0]?.content.text ?? "";
+	for (const name of ["list_notes", "get_note", "note://{id}"]) expect(text).toContain(name);
+	expect(text).not.toContain("tagged");
+
+	const since = Date.parse(text.match(/at or after (\S+)/)?.[1] ?? "");
+	const week = 7 * 24 * 60 * 60 * 1000;
+	expect(since).toBeGreaterThanOrEqual(before - week);
+	expect(since).toBeLessThanOrEqual(after - week);
+});
+
+it("limits the summary to a tag, and treats an empty one as no tag", async () => {
+	const tagged = await getSummaryPrompt({ tag: "follow-up" });
+	expect(tagged.result?.messages?.[0]?.content.text).toContain('tagged "follow-up"');
+
+	const empty = await getSummaryPrompt({ tag: "" });
+	expect(empty.result?.messages?.[0]?.content.text).not.toContain("tagged");
+
+	const wrong = await getSummaryPrompt({ tag: "urgent" });
+	expect(wrong.error?.code).toBe(-32602);
+	expect(wrong.error?.message).toContain("follow-up");
+});
+
+it("tells a listening client when a note is created or deleted, not when a delete finds nothing", async () => {
+	// exports.default.fetch runs each call as its own request, and the test runtime won't let
+	// one request close a stream another one opened. Calling the Worker directly keeps
+	// everything in the test's own context, and still tests the wiring in index.ts.
+	const direct = (request: Request) =>
+		// A hand-made Request has no Cloudflare cf details. The handler doesn't read them.
+		worker.fetch(request as Parameters<typeof worker.fetch>[0], env, createExecutionContext());
+	const callDirect = async <T>(name: string, args: object) =>
+		(await (
+			await sendRequest("tools/call", { name, arguments: args }, 1, direct)
+		).json()) as ToolCallReply<T>;
+
+	const stream = await sendRequest(
+		"subscriptions/listen",
+		{ notifications: { resourcesListChanged: true } },
+		99,
+		direct,
+	);
+	const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+	expect((await reader.read()).value).toContain("notifications/subscriptions/acknowledged");
+
+	const { result } = await callDirect<NoteSummary>("create_note", { title: "t", body: "text" });
+	expect((await reader.read()).value).toContain("notifications/resources/list_changed");
+
+	// A notification for the failed delete would show up as an extra event below.
+	await callDirect("delete_note", { id: UNKNOWN_ID });
+	await callDirect("delete_note", { id: result.structuredContent.id });
+	expect((await reader.read()).value).toContain("notifications/resources/list_changed");
+	const next = await Promise.race([
+		reader.read().then(() => "another event"),
+		new Promise((resolve) => setTimeout(() => resolve("quiet"), 100)),
+	]);
+	expect(next).toBe("quiet");
+	await reader.cancel();
 });
