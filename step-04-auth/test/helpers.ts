@@ -12,17 +12,17 @@ declare module "vitest" {
 
 export const applyMigrations = () => applyD1Migrations(env.AUTH_DB, inject("migrations"));
 
-// A user who is in one company, without going through Google.
-export async function addMember(role: string): Promise<Identity> {
+// A new user, without going through Google. They join the company given, or a new one.
+export async function addMember(role: string, company?: string): Promise<Identity> {
 	const userId = crypto.randomUUID();
-	const companyId = crypto.randomUUID();
+	const companyId = company ?? crypto.randomUUID();
 	const now = new Date().toISOString();
 	await env.AUTH_DB.batch([
 		env.AUTH_DB.prepare(
 			`INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, 'Test', ?, 1, ?, ?)`,
 		).bind(userId, `${userId}@example.com`, now, now),
 		env.AUTH_DB.prepare(
-			`INSERT INTO organization (id, name, slug, createdAt) VALUES (?, 'Test', ?, ?)`,
+			`INSERT OR IGNORE INTO organization (id, name, slug, createdAt) VALUES (?, 'Test', ?, ?)`,
 		).bind(companyId, companyId, now),
 		env.AUTH_DB.prepare(
 			`INSERT INTO member (id, organizationId, userId, role, createdAt) VALUES (?, ?, ?, ?, ?)`,
@@ -30,6 +30,14 @@ export async function addMember(role: string): Promise<Identity> {
 	]);
 	return { userId, companyId, role: role as Identity["role"] };
 }
+
+// What protectMcp passes on, for tests that call an MCP handler directly.
+export const authInfoFor = (identity: Identity) => ({
+	token: "",
+	clientId: "test-app",
+	scopes: ["notes"],
+	extra: { identity },
+});
 
 // Signed with the server's real key. Change one claim to test that exactly that one is checked.
 export async function makeToken(

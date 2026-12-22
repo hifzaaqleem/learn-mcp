@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 // Better Auth's organization plugin calls a company an "organization". Its tables are in D1.
 
 export interface Company {
@@ -39,7 +41,15 @@ export async function createPersonalCompany(db: D1Database, userId: string): Pro
 	return company;
 }
 
-export type Role = "admin" | "member";
+export const roleSchema = z.enum(["admin", "member"]);
+export type Role = z.infer<typeof roleSchema>;
+
+export const companyMemberSchema = z.object({
+	name: z.string(),
+	email: z.string(),
+	role: roleSchema,
+});
+export type CompanyMember = z.infer<typeof companyMemberSchema>;
 
 // The user's role in this company now, or null if they aren't in it. A role we don't know
 // counts as not being in it.
@@ -52,5 +62,18 @@ export async function findRole(
 		.prepare(`SELECT role FROM member WHERE userId = ? AND organizationId = ?`)
 		.bind(userId, companyId)
 		.first<{ role: string }>();
-	return row?.role === "admin" || row?.role === "member" ? row.role : null;
+	return roleSchema.safeParse(row?.role).data ?? null;
+}
+
+// The organization plugin allows at most 100 members in a company, so this needs no pages.
+export async function listMembers(db: D1Database, companyId: string): Promise<CompanyMember[]> {
+	const { results } = await db
+		.prepare(
+			`SELECT u.name, u.email, m.role FROM member m
+			 JOIN user u ON u.id = m.userId
+			 WHERE m.organizationId = ? ORDER BY u.name, u.email LIMIT 100`,
+		)
+		.bind(companyId)
+		.all<CompanyMember>();
+	return results;
 }

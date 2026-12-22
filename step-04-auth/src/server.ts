@@ -6,6 +6,8 @@ import {
 	ResourceTemplate,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { companyMemberSchema, listMembers } from "./companies.ts";
+import { getIdentity } from "./identity.ts";
 import {
 	createNote,
 	deleteNote,
@@ -55,7 +57,7 @@ function noteText(note: Note): string {
 // Resources have no isError result, so a failed read must be thrown. The SDK sends a
 // plain Error's message to the client, so log the cause and throw a safe one instead.
 function resourceStorageError(method: string, error: unknown, text: string) {
-	console.error(`${method}: notes storage failed`, error);
+	console.error(`${method}: storage failed`, error);
 	return new ProtocolError(ProtocolErrorCode.InternalError, text);
 }
 
@@ -72,17 +74,22 @@ function noteNotFound(id: string) {
 	);
 }
 
-// For when KV itself fails. The cause goes to the Worker's logs, and the model
+// For when KV or D1 itself fails. The cause goes to the Worker's logs, and the model
 // gets a message that says what to do next.
 function storageError(tool: string, error: unknown, text: string) {
-	console.error(`${tool}: notes storage failed`, error);
+	console.error(`${tool}: storage failed`, error);
 	return toolError(text);
 }
 
 // The handler calls this for every request, so no server or tool state outlives a request.
 // The notes themselves live in KV, which every copy of the Worker can read.
 // onNotesChanged runs after a note is created or deleted, and only if that worked.
-export function createServer(kv: KVNamespace, onNotesChanged: () => void): McpServer {
+// Whose notes they are always comes from getIdentity(ctx), never from a tool's input.
+export function createServer(
+	kv: KVNamespace,
+	db: D1Database,
+	onNotesChanged: () => void,
+): McpServer {
 	const server = new McpServer({ name: "learn-mcp-step-04", version: "0.4.0" });
 
 	server.registerTool(
@@ -90,7 +97,7 @@ export function createServer(kv: KVNamespace, onNotesChanged: () => void): McpSe
 		{
 			title: "List notes",
 			description:
-				"List saved customer account notes, newest first. Use when the user asks what notes they have, or to find the ID of a note they describe. Returns each note's ID, title, tag and creation time, not its text: use get_note for that. Changes can take a minute to show: a note just created may be missing, and one just deleted may still be listed.",
+				"List the user's own saved customer account notes, newest first. Use when the user asks what notes they have, or to find the ID of a note they describe. Returns each note's ID, title, tag and creation time, not its text: use get_note for that. Changes can take a minute to show: a note just created may be missing, and one just deleted may still be listed.",
 			inputSchema: z.object({
 				limit: z
 					.number()
@@ -112,10 +119,10 @@ export function createServer(kv: KVNamespace, onNotesChanged: () => void): McpSe
 			}),
 			annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		},
-		async ({ limit, cursor }) => {
+		async ({ limit, cursor }, ctx) => {
 			let result: Awaited<ReturnType<typeof listNotes>>;
 			try {
-				result = await listNotes(kv, limit, cursor);
+				result = await listNotes(kv, getIdentity(ctx), limit, cursor);
 			} catch (error) {
 				return storageError(
 					"list_notes",
@@ -152,10 +159,10 @@ export function createServer(kv: KVNamespace, onNotesChanged: () => void): McpSe
 			outputSchema: noteSchema,
 			annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		},
-		async ({ id }) => {
+		async ({ id }, ctx) => {
 			let note: Awaited<ReturnType<typeof getNote>>;
 			try {
-				note = await getNote(kv, id);
+				note = await getNote(kv, getIdentity(ctx), id);
 			} catch (error) {
 				return storageError(
 					"get_note",
@@ -205,10 +212,10 @@ export function createServer(kv: KVNamespace, onNotesChanged: () => void): McpSe
 				openWorldHint: false,
 			},
 		},
-		async (input) => {
+		async (input, ctx) => {
 			let note: Awaited<ReturnType<typeof createNote>>;
 			try {
-				note = await createNote(kv, input);
+				note = await createNote(kv, getIdentity(ctx), input);
 			} catch (error) {
 				// Trying again blindly could save the note twice.
 				return storageError(
@@ -240,10 +247,10 @@ export function createServer(kv: KVNamespace, onNotesChanged: () => void): McpSe
 				openWorldHint: false,
 			},
 		},
-		async ({ id }) => {
+		async ({ id }, ctx) => {
 			let note: Awaited<ReturnType<typeof deleteNote>>;
 			try {
-				note = await deleteNote(kv, id);
+				note = await deleteNote(kv, getIdentity(ctx), id);
 			} catch (error) {
 				return storageError(
 					"delete_note",
@@ -260,13 +267,49 @@ export function createServer(kv: KVNamespace, onNotesChanged: () => void): McpSe
 		},
 	);
 
+	server.registerTool(
+		"list_company_members",
+		{
+			title: "List company members",
+			description:
+				"List the people in the user's company, with each one's name, email address and role (admin or member). Use when the user asks who is in their company, team or account, or who its admins are. Only company admins may use it: anyone else gets a 403 error.",
+			inputSchema: z.object({}),
+			outputSchema: z.object({ members: z.array(companyMemberSchema) }),
+			annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+		},
+		async (_, ctx) => {
+			const { companyId, role } = getIdentity(ctx);
+			// Checked here, on every call: hiding the tool from members wouldn't stop a call to it.
+			if (role !== "admin") {
+				return toolError(
+					"403 Forbidden: only company admins can list the company's members, and this user's role is member. Trying again won't help. Tell the user to ask an admin of their company.",
+				);
+			}
+			let members: Awaited<ReturnType<typeof listMembers>>;
+			try {
+				members = await listMembers(db, companyId);
+			} catch (error) {
+				return storageError(
+					"list_company_members",
+					error,
+					"Could not read the company's members just now. Try once more. If it fails again, tell the user the list is temporarily unavailable.",
+				);
+			}
+			const lines = members.map(({ name, email, role }) => `- ${name} <${email}> (${role})`);
+			return {
+				content: [{ type: "text", text: lines.join("\n") }],
+				structuredContent: { members },
+			};
+		},
+	);
+
 	server.registerResource(
 		"note",
 		new ResourceTemplate(noteUri("{id}"), {
-			list: async () => {
+			list: async (ctx) => {
 				let page: Awaited<ReturnType<typeof listNotes>>;
 				try {
-					page = await listNotes(kv, LISTED_RESOURCES);
+					page = await listNotes(kv, getIdentity(ctx), LISTED_RESOURCES);
 				} catch (error) {
 					throw resourceStorageError(
 						"resources/list",
@@ -290,13 +333,13 @@ export function createServer(kv: KVNamespace, onNotesChanged: () => void): McpSe
 			description: "One saved customer account note, as plain text.",
 			mimeType: "text/plain",
 		},
-		async (uri, { id }) => {
+		async (uri, { id }, ctx) => {
 			// The URI comes from the client, so check the ID before it becomes a KV key.
 			const parsed = noteIdSchema.safeParse(id);
 			if (!parsed.success) throw new ResourceNotFoundError(uri.href);
 			let note: Note | null;
 			try {
-				note = await getNote(kv, parsed.data);
+				note = await getNote(kv, getIdentity(ctx), parsed.data);
 			} catch (error) {
 				throw resourceStorageError(
 					"resources/read",

@@ -1,17 +1,32 @@
 import { env } from "cloudflare:workers";
 import { createMcpHandler } from "agents/mcp/server";
 import { getAuth } from "./auth.ts";
-import { protectMcp } from "./identity.ts";
+import { getIdentity, type Identity, protectMcp } from "./identity.ts";
 import { handlePage, isPagePath } from "./pages.ts";
 import { createServer } from "./server.ts";
 
-// Created once. It holds only the factory, never anything about a request.
-// It serves /mcp by default.
-// Open subscriptions/listen streams belong to this handler, not to the server made for
-// each request, so a change must be announced through handler.notify.
-const handler = createMcpHandler(() =>
-	createServer(env.NOTES, () => handler.notify.resourcesChanged()),
-);
+// Open subscriptions/listen streams belong to a handler, and handler.notify reaches all of
+// them. So each user has their own handler in each company: with one for everybody, a user
+// would be told whenever a stranger changed a note. Handlers hold no notes and no identity.
+const handlers = new Map<string, ReturnType<typeof createMcpHandler>>();
+const MAX_HANDLERS = 1000;
+
+function handlerFor({ companyId, userId }: Identity) {
+	const key = `org:${companyId}:user:${userId}`;
+	const existing = handlers.get(key);
+	if (existing) return existing;
+
+	// Drop the oldest so memory can't grow forever. Its user only misses live updates.
+	const [oldest] = handlers.keys();
+	if (oldest && handlers.size >= MAX_HANDLERS) handlers.delete(oldest);
+
+	// It serves /mcp by default, and calls createServer for every request.
+	const handler = createMcpHandler(() =>
+		createServer(env.NOTES, env.AUTH_DB, () => handler.notify.resourcesChanged()),
+	);
+	handlers.set(key, handler);
+	return handler;
+}
 
 export default {
 	fetch: async (request, env): Promise<Response> => {
@@ -25,7 +40,7 @@ export default {
 
 		// The only way to reach the tools. authInfo carries the verified identity to them.
 		const serve = protectMcp(await getAuth(env), env, (request, authInfo) =>
-			handler.fetch(request, { authInfo }),
+			handlerFor(getIdentity({ http: { authInfo } })).fetch(request, { authInfo }),
 		);
 		return serve(request);
 	},

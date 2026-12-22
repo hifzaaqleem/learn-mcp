@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Identity } from "./identity.ts";
 
 export const NOTE_TAGS = ["call", "meeting", "follow-up", "general"] as const;
 
@@ -21,7 +22,12 @@ export const noteSchema = noteSummarySchema.extend({ body: z.string() });
 export type NoteSummary = z.infer<typeof noteSummarySchema>;
 export type Note = z.infer<typeof noteSchema>;
 
-const PREFIX = "note:";
+// Whose notes. Every function below needs one, so none can touch a note without saying whose.
+// It must come from getIdentity, never from a tool's input.
+export type Owner = Pick<Identity, "userId" | "companyId">;
+
+// The owner is part of every key, so another user's note ID simply isn't found.
+const notePrefix = ({ companyId, userId }: Owner) => `org:${companyId}:user:${userId}:note:`;
 
 // KV lists keys in ascending order, so counting down from a fixed maximum puts
 // the newest note first. The random part keeps two notes from sharing an ID.
@@ -30,22 +36,28 @@ function newNoteId(now: number): string {
 	return `${countdown}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
-export async function listNotes(kv: KVNamespace, limit: number, cursor?: string) {
+export async function listNotes(kv: KVNamespace, owner: Owner, limit: number, cursor?: string) {
+	const prefix = notePrefix(owner);
 	// The summary is stored as key metadata, so a list never reads the note bodies.
-	const page = await kv.list<NoteSummary>({ prefix: PREFIX, limit, cursor });
+	const page = await kv.list<NoteSummary>({ prefix, limit, cursor });
 	return {
-		notes: page.keys.flatMap((key) => (key.metadata ? [key.metadata] : [])),
+		// The cursor comes from the client, so check the owner again rather than trust that KV
+		// ignores one made for another user's list.
+		notes: page.keys.flatMap((key) =>
+			key.metadata && key.name.startsWith(prefix) ? [key.metadata] : [],
+		),
 		nextCursor: page.list_complete ? undefined : page.cursor,
 	};
 }
 
-export async function getNote(kv: KVNamespace, id: string): Promise<Note | null> {
-	const stored = await kv.get(PREFIX + id, "json");
+export async function getNote(kv: KVNamespace, owner: Owner, id: string): Promise<Note | null> {
+	const stored = await kv.get(notePrefix(owner) + id, "json");
 	return stored === null ? null : noteSchema.parse(stored);
 }
 
 export async function createNote(
 	kv: KVNamespace,
+	owner: Owner,
 	input: Pick<Note, "title" | "body" | "tag">,
 ): Promise<NoteSummary> {
 	const now = Date.now();
@@ -56,12 +68,12 @@ export async function createNote(
 		createdAt: new Date(now).toISOString(),
 	};
 	const note: Note = { ...summary, body: input.body };
-	await kv.put(PREFIX + summary.id, JSON.stringify(note), { metadata: summary });
+	await kv.put(notePrefix(owner) + summary.id, JSON.stringify(note), { metadata: summary });
 	return summary;
 }
 
-export async function deleteNote(kv: KVNamespace, id: string): Promise<Note | null> {
-	const note = await getNote(kv, id);
-	if (note) await kv.delete(PREFIX + id);
+export async function deleteNote(kv: KVNamespace, owner: Owner, id: string): Promise<Note | null> {
+	const note = await getNote(kv, owner, id);
+	if (note) await kv.delete(notePrefix(owner) + id);
 	return note;
 }

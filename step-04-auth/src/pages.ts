@@ -10,7 +10,8 @@ const SCOPE_TEXT: Record<string, string> = {
 	openid: "Know which account you signed in with",
 	email: "See your email address",
 	offline_access: "Stay connected until you disconnect it",
-	notes: "Read, create and delete your customer notes",
+	notes:
+		"Read, create and delete your customer notes, and, if you are an admin, see who is in your company",
 };
 
 export const isPagePath = (pathname: string) => PAGES.includes(pathname);

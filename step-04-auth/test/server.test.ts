@@ -1,11 +1,11 @@
 import { env, exports } from "cloudflare:workers";
 import { createMcpHandler } from "agents/mcp/server";
-import { createExecutionContext } from "cloudflare:test";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
+import type { Identity } from "../src/identity.ts";
 import type { Note, NoteSummary } from "../src/notes.ts";
 import { createServer } from "../src/server.ts";
-import { addMember, applyMigrations, makeToken, mcpRequest } from "./helpers.ts";
+import { addMember, applyMigrations, authInfoFor, makeToken, mcpRequest } from "./helpers.ts";
 
 interface ToolCallReply<T> {
 	id: number;
@@ -13,10 +13,12 @@ interface ToolCallReply<T> {
 }
 
 // A signed-in user's token: /mcp answers nobody else. See identity.test.ts for those checks.
+let me: Identity;
 let token: string;
 beforeAll(async () => {
 	await applyMigrations();
-	token = await makeToken(await addMember("admin"));
+	me = await addMember("admin");
+	token = await makeToken(me);
 });
 
 async function sendRequest(
@@ -53,7 +55,7 @@ beforeEach(async () => {
 });
 
 it("builds a new server every time the factory is called", () => {
-	const create = () => createServer(env.NOTES, () => {});
+	const create = () => createServer(env.NOTES, env.AUTH_DB, () => {});
 	expect(create()).not.toBe(create());
 });
 
@@ -78,6 +80,7 @@ it("tells clients which tools only read and which one deletes", async () => {
 		["create_note", false, false],
 		["delete_note", false, true],
 		["get_note", true, false],
+		["list_company_members", true, false],
 		["list_notes", true, false],
 	]);
 	expect(result.tools.every((tool) => tool.outputSchema)).toBe(true);
@@ -162,7 +165,7 @@ it("doesn't report a wrong cursor as having no notes", async () => {
 });
 
 it("hides the details of a damaged note", async () => {
-	await env.NOTES.put(`note:${UNKNOWN_ID}`, "{broken");
+	await env.NOTES.put(`org:${me.companyId}:user:${me.userId}:note:${UNKNOWN_ID}`, "{broken");
 	const log = vi.spyOn(console, "error").mockImplementation(() => {});
 	const { result } = await callTool("get_note", { id: UNKNOWN_ID });
 	log.mockRestore();
@@ -187,11 +190,11 @@ it.each([
 	["delete_note", { id: UNKNOWN_ID }, "safe to try once more"],
 ])("%s says what to do when storage fails %#", async (tool, args, hint) => {
 	const onNotesChanged = vi.fn();
-	const handler = createMcpHandler(() => createServer(brokenKv, onNotesChanged));
+	const handler = createMcpHandler(() => createServer(brokenKv, env.AUTH_DB, onNotesChanged));
 	const log = vi.spyOn(console, "error").mockImplementation(() => {});
 
 	const response = await sendRequest("tools/call", { name: tool, arguments: args }, 1, (request) =>
-		handler(request, env, createExecutionContext()),
+		handler.fetch(request, { authInfo: authInfoFor(me) }),
 	);
 	const { result } = (await response.json()) as ToolCallReply<unknown>;
 
@@ -250,10 +253,10 @@ it.each([
 	["resources/list", {}],
 	["resources/read", { uri: `note://${UNKNOWN_ID}` }],
 ])("%s hides the details when storage fails", async (method, params) => {
-	const handler = createMcpHandler(() => createServer(brokenKv, () => {}));
+	const handler = createMcpHandler(() => createServer(brokenKv, env.AUTH_DB, () => {}));
 	const log = vi.spyOn(console, "error").mockImplementation(() => {});
 	const response = await sendRequest(method, params, 1, (request) =>
-		handler(request, env, createExecutionContext()),
+		handler.fetch(request, { authInfo: authInfoFor(me) }),
 	);
 	const { error } = (await response.json()) as ResourceReply;
 
