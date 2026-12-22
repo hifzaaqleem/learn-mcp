@@ -1,52 +1,32 @@
 import { env, exports } from "cloudflare:workers";
 import { createMcpHandler } from "agents/mcp/server";
 import { createExecutionContext } from "cloudflare:test";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import type { Note, NoteSummary } from "../src/notes.ts";
 import { createServer } from "../src/server.ts";
+import { addMember, applyMigrations, makeToken, mcpRequest } from "./helpers.ts";
 
 interface ToolCallReply<T> {
 	id: number;
 	result: { isError?: boolean; content: { text: string }[]; structuredContent: T };
 }
 
-// One request as the 2026-07-28 spec sends it: no handshake and no
-// session, so the protocol version and client details travel with the request.
+// A signed-in user's token: /mcp answers nobody else. See identity.test.ts for those checks.
+let token: string;
+beforeAll(async () => {
+	await applyMigrations();
+	token = await makeToken(await addMember("admin"));
+});
+
 async function sendRequest(
 	method: string,
-	params: { name?: string; uri?: string; arguments?: object; notifications?: object },
+	params: Parameters<typeof mcpRequest>[1],
 	id = 1,
 	fetcher: (request: Request) => Response | Promise<Response> = (request) =>
 		exports.default.fetch(request),
 ): Promise<Response> {
-	const request = new Request("http://localhost/mcp", {
-		method: "POST",
-		headers: {
-			// A real HTTP request always has Host. One built inside a test doesn't,
-			// and the handler refuses requests without it.
-			host: "localhost",
-			"content-type": "application/json",
-			accept: "application/json, text/event-stream",
-			"mcp-protocol-version": "2026-07-28",
-			"mcp-method": method,
-			...((params.name ?? params.uri) ? { "mcp-name": params.name ?? params.uri } : {}),
-		},
-		body: JSON.stringify({
-			jsonrpc: "2.0",
-			id,
-			method,
-			params: {
-				...params,
-				_meta: {
-					"io.modelcontextprotocol/protocolVersion": "2026-07-28",
-					"io.modelcontextprotocol/clientInfo": { name: "test", version: "1.0.0" },
-					"io.modelcontextprotocol/clientCapabilities": {},
-				},
-			},
-		}),
-	});
-	return fetcher(request);
+	return fetcher(mcpRequest(method, params, { id, token }));
 }
 
 function send(name: string, args: object, id = 1): Promise<Response> {
@@ -338,7 +318,7 @@ it("tells a listening client when a note is created or deleted, not when a delet
 	// everything in the test's own context, and still tests the wiring in index.ts.
 	const direct = (request: Request) =>
 		// A hand-made Request has no Cloudflare cf details. The handler doesn't read them.
-		worker.fetch(request as Parameters<typeof worker.fetch>[0], env, createExecutionContext());
+		worker.fetch(request as Parameters<typeof worker.fetch>[0], env);
 	const callDirect = async <T>(name: string, args: object) =>
 		(await (
 			await sendRequest("tools/call", { name, arguments: args }, 1, direct)

@@ -1,15 +1,9 @@
 import { env } from "cloudflare:workers";
-import { applyD1Migrations, createExecutionContext, type D1Migration } from "cloudflare:test";
 import { decodeJwt } from "jose";
-import { afterEach, beforeAll, beforeEach, expect, inject, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { fetchClientMetadata, isTrustedClientUrl } from "../src/client-metadata.ts";
 import worker from "../src/index.ts";
-
-declare module "vitest" {
-	interface ProvidedContext {
-		migrations: D1Migration[];
-	}
-}
+import { applyMigrations, mcpRequest } from "./helpers.ts";
 
 const ORIGIN = "http://localhost";
 const CLAUDE = "https://claude.ai/oauth/mcp-oauth-client-metadata";
@@ -67,7 +61,7 @@ async function fakeInternet(input: RequestInfo | URL): Promise<Response> {
 	throw new Error(`Unexpected request to ${url}`);
 }
 
-beforeAll(() => applyD1Migrations(env.AUTH_DB, inject("migrations")));
+beforeAll(applyMigrations);
 beforeEach(async () => {
 	vi.spyOn(globalThis, "fetch").mockImplementation(fakeInternet);
 	await env.AUTH_DB.prepare("DELETE FROM rateLimit").run();
@@ -94,7 +88,6 @@ function browser() {
 		const response = await worker.fetch(
 			request as Parameters<typeof worker.fetch>[0],
 			env,
-			createExecutionContext(),
 		);
 		for (const cookie of response.headers.getSetCookie()) {
 			const [, name, value] = cookie.match(/^([^=]+)=([^;]*)/) ?? [];
@@ -143,7 +136,6 @@ function requestToken(fields: Record<string, string>): Promise<Response> {
 				body: new URLSearchParams({ client_id: CLAUDE, resource: `${ORIGIN}/mcp`, ...fields }),
 			}) as Parameters<typeof worker.fetch>[0],
 			env,
-			createExecutionContext(),
 		),
 	);
 }
@@ -215,6 +207,15 @@ it("signs a new user in, gives them a company as admin, and puts it in the token
 		org_id: member?.company,
 	});
 	expect([claims.aud].flat()).toContain(`${ORIGIN}/mcp`);
+
+	// The token opens /mcp.
+	const tools = await worker.fetch(
+		mcpRequest("tools/list", {}, { token: tokens.access_token }) as Parameters<
+			typeof worker.fetch
+		>[0],
+		env,
+	);
+	expect(tools.status).toBe(200);
 
 	// The company stays the same when the app renews its token.
 	const renewed = await requestToken({
@@ -322,7 +323,6 @@ it("lets an older app register itself, and warns the user that its name isn't ve
 			}),
 		}) as Parameters<typeof worker.fetch>[0],
 		env,
-		createExecutionContext(),
 	);
 	expect(response.ok, await response.clone().text()).toBe(true);
 	const { client_id } = (await response.json()) as { client_id: string };

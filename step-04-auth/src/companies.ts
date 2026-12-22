@@ -38,3 +38,19 @@ export async function createPersonalCompany(db: D1Database, userId: string): Pro
 	]);
 	return company;
 }
+
+export type Role = "admin" | "member";
+
+// The user's role in this company now, or null if they aren't in it. A role we don't know
+// counts as not being in it.
+export async function findRole(
+	db: D1Database,
+	userId: string,
+	companyId: string,
+): Promise<Role | null> {
+	const row = await db
+		.prepare(`SELECT role FROM member WHERE userId = ? AND organizationId = ?`)
+		.bind(userId, companyId)
+		.first<{ role: string }>();
+	return row?.role === "admin" || row?.role === "member" ? row.role : null;
+}
