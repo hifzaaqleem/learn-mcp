@@ -1,7 +1,7 @@
 import { bindings, defineConfig } from "cf/config";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
 	worker: {
 		name: "learn-mcp-step-04",
 		compatibilityDate: "2026-12-22",
@@ -13,6 +13,17 @@ export default defineConfig({
 			// Sign-in data only: users, sessions, companies and connected apps. Never notes.
 			// The uuid printed by: npx cf d1 create --name learn-mcp-step-04-auth
 			AUTH_DB: bindings.d1({ id: "b89c11ab-4371-4dba-aeaa-5373b7498d77" }),
+			// The public address of this Worker. Tokens are issued for it, so it must be exact.
+			// "npm run dev" runs in development mode and uses localhost.
+			BETTER_AUTH_URL: bindings.text<string>(
+				mode === "development"
+					? "http://localhost:5173"
+					: "https://learn-mcp-step-04.aqleemhifza.workers.dev",
+			),
+			// Values are set with: npx cf workers secrets update <NAME>. Locally, in .dev.vars.
+			BETTER_AUTH_SECRET: bindings.secret(),
+			GOOGLE_CLIENT_ID: bindings.secret(),
+			GOOGLE_CLIENT_SECRET: bindings.secret(),
 		},
 	},
-});
+}));
