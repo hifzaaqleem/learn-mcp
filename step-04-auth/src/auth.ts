@@ -1,7 +1,7 @@
 import { cimd } from "@better-auth/cimd";
 import { mcp } from "@better-auth/mcp";
 import { betterAuth } from "better-auth";
-import { APIError } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { jwt, organization } from "better-auth/plugins";
 import { fetchClientMetadata, isTrustedClientUrl } from "./client-metadata.ts";
 import { createPersonalCompany, listCompanies } from "./companies.ts";
@@ -29,6 +29,15 @@ function requireKnownRole(role: string) {
 	if (role !== "admin" && role !== "member") {
 		throw new APIError("BAD_REQUEST", { message: "The role must be admin or member." });
 	}
+}
+
+// Better Auth remembers a yes and would skip the approval page next time. Always show it:
+// an app that registered itself can be copied by another program, and the page is also where
+// a user can switch accounts. "none" asks for no page at all, so it is dropped.
+function alwaysAskForApproval(params: Record<string, unknown>) {
+	const asked = String(params.prompt ?? "").split(" ");
+	const prompts = new Set(asked.filter((prompt) => prompt && prompt !== "none"));
+	return { ...params, prompt: [...prompts.add("consent")].join(" ") };
 }
 
 export function createAuth(env: AuthEnv) {
@@ -62,6 +71,17 @@ export function createAuth(env: AuthEnv) {
 					},
 				},
 			},
+		},
+
+		hooks: {
+			before: createAuthMiddleware(async (ctx) => {
+				if (ctx.path !== "/oauth2/authorize") return;
+				// An app may send its request in the address or as a form.
+				const { query, body } = ctx;
+				return ctx.method === "POST"
+					? { context: { body: alwaysAskForApproval(body) } }
+					: { context: { query: alwaysAskForApproval(query ?? {}) } };
+			}),
 		},
 
 		// Counted in D1 because each copy of the Worker has its own memory.

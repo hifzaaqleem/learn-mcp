@@ -21,8 +21,10 @@ function handlerFor({ companyId, userId }: Identity) {
 	if (oldest && handlers.size >= MAX_HANDLERS) handlers.delete(oldest);
 
 	// It serves /mcp by default, and calls createServer for every request.
-	const handler = createMcpHandler(() =>
-		createServer(env.NOTES, env.AUTH_DB, () => handler.notify.resourcesChanged()),
+	const handler = createMcpHandler(
+		() => createServer(env.NOTES, env.AUTH_DB, () => handler.notify.resourcesChanged()),
+		// Claude and ChatGPT call from their own servers, so no website needs to read this.
+		{ corsOptions: false },
 	);
 	handlers.set(key, handler);
 	return handler;
@@ -30,7 +32,12 @@ function handlerFor({ companyId, userId }: Identity) {
 
 export default {
 	fetch: async (request, env): Promise<Response> => {
-		const { pathname } = new URL(request.url);
+		const { origin, pathname } = new URL(request.url);
+		// Cloudflare also answers on plain http and can add preview addresses. Tokens and
+		// sign-ins belong to one https address, so nothing works anywhere else.
+		if (origin !== new URL(env.BETTER_AUTH_URL).origin) {
+			return new Response(`Use ${env.BETTER_AUTH_URL}`, { status: 421 });
+		}
 		// /.well-known/ holds the discovery documents that tell an app where to sign in.
 		if (pathname.startsWith("/api/auth/") || pathname.startsWith("/.well-known/")) {
 			return (await getAuth(env)).handler(request);

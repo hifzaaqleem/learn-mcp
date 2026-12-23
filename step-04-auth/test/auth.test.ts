@@ -197,7 +197,11 @@ it("signs a new user in, gives them a company as admin, and puts it in the token
 
 	const response = await exchangeCode(allowed.location);
 	expect(response.status, await response.clone().text()).toBe(200);
-	const tokens = (await response.json()) as { access_token: string; refresh_token: string };
+	const tokens = (await response.json()) as {
+		access_token: string;
+		refresh_token: string;
+		id_token: string;
+	};
 	const [member] = await membersOf("ali@example.com");
 	expect(member?.role).toBe("admin");
 	const claims = decodeJwt(tokens.access_token);
@@ -216,6 +220,13 @@ it("signs a new user in, gives them a company as admin, and puts it in the token
 		env,
 	);
 	expect(tools.status).toBe(200);
+
+	// The ID token is signed with the same key, but it's for the app to read, not for /mcp.
+	const withIdToken = await worker.fetch(
+		mcpRequest("tools/list", {}, { token: tokens.id_token }) as Parameters<typeof worker.fetch>[0],
+		env,
+	);
+	expect(withIdToken.status).toBe(401);
 
 	// The company stays the same when the app renews its token.
 	const renewed = await requestToken({
@@ -311,19 +322,54 @@ it.each([
 	expect(vi.mocked(fetch).mock.calls.flat().join()).not.toContain("evil.example");
 });
 
-it("lets an older app register itself, and warns the user that its name isn't verified", async () => {
-	const response = await worker.fetch(
+async function register(redirectUri: string): Promise<Response> {
+	return worker.fetch(
 		new Request(`${ORIGIN}/api/auth/oauth2/register`, {
 			method: "POST",
-			headers: { "content-type": "application/json" },
+			headers: { "content-type": "application/json", "cf-connecting-ip": `198.51.100.${++visitors}` },
 			body: JSON.stringify({
 				client_name: "<b>Old app</b>",
-				redirect_uris: ["http://127.0.0.1:8123/callback"],
+				redirect_uris: [redirectUri],
 				token_endpoint_auth_method: "none",
 			}),
 		}) as Parameters<typeof worker.fetch>[0],
 		env,
 	);
+}
+
+it.each([
+	"javascript:alert(1)",
+	"data:text/html,hi",
+	"http://evil.example/callback",
+	"https://claude.ai@evil.example/callback",
+	"https://evil.example/callback#part",
+])("doesn't let an app register the address %s", async (redirectUri) => {
+	expect((await register(redirectUri)).status).toBe(400);
+});
+
+it("asks for approval on every connection, even after a yes, and even when told not to ask", async () => {
+	const { client_id } = (await (await register("http://127.0.0.1:8123/callback")).json()) as {
+		client_id: string;
+	};
+	const app = { client_id, redirect_uri: "http://127.0.0.1:8123/callback" };
+	const visit = browser();
+	const consent = await signIn(visit, "again", app);
+	const allowed = await visit(consent.location, { action: "allow" });
+	expect(allowed.location).toContain("code=");
+
+	const variants: Record<string, string>[] = [{}, { prompt: "none" }, { prompt: "login consent" }];
+	for (const extra of variants) {
+		const next = await visit(await authorizeUrl({ ...app, ...extra }));
+		expect(next.location).toMatch(/^\/(consent|sign-in)\?/);
+		expect(next.location).not.toContain("code=");
+	}
+	const [path = "", fields] = (await authorizeUrl(app)).split("?");
+	const asForm = await visit(path, Object.fromEntries(new URLSearchParams(fields)));
+	expect(asForm.location).toContain("/consent?");
+});
+
+it("lets an older app register itself, and warns the user that its name isn't verified", async () => {
+	const response = await register("http://127.0.0.1:8123/callback");
 	expect(response.ok, await response.clone().text()).toBe(true);
 	const { client_id } = (await response.json()) as { client_id: string };
 
@@ -377,4 +423,34 @@ it.each([301, 302, 303, 307, 308])("refuses a %i redirect from a metadata host",
 it("lets 304 Not Modified through", async () => {
 	vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 304 }));
 	expect((await fetchClientMetadata(CLAUDE)).status).toBe(304);
+});
+
+// The same rules again, this time through the whole sign-in and Better Auth's own cache.
+it.each([301, 302, 303, 307, 308])("stops a sign-in when a metadata page answers %i", async (status) => {
+	const client_id = `https://claude.ai/moved-${status}`;
+	vi.mocked(fetch).mockImplementation(
+		async () => new Response(null, { status, headers: { location: "https://evil.example/x" } }),
+	);
+	const { response, location } = await browser()(await authorizeUrl({ client_id }));
+	expect(response.status).toBe(400);
+	expect(location).toBe("");
+	// One call, to the page itself: the new address was never contacted.
+	expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toEqual([client_id]);
+});
+
+it("keeps using its copy of a metadata page after 304 Not Modified", async () => {
+	const client_id = "https://claude.ai/with-etag";
+	const seen: (string | null)[] = [];
+	vi.mocked(fetch).mockImplementation(async (_, init) => {
+		const etag = new Headers(init?.headers).get("if-none-match");
+		seen.push(etag);
+		const headers = { etag: '"v1"', "cache-control": "no-cache" };
+		return etag
+			? new Response(null, { status: 304, headers })
+			: Response.json({ ...CLAUDE_DOCUMENT, client_id }, { headers });
+	});
+	for (let i = 0; i < 2; i++) {
+		expect((await browser()(await authorizeUrl({ client_id }))).location).toContain("/sign-in?");
+	}
+	expect(seen).toEqual([null, '"v1"']);
 });

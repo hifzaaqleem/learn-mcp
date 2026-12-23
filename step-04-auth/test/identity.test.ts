@@ -119,3 +119,50 @@ it("refuses a company the user isn't in, no company, and a role we don't know", 
 it("throws rather than guess when a request has no identity", () => {
 	expect(() => getIdentity({})).toThrow("no verified identity");
 });
+
+const encode = (value: object) =>
+	btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+it.each(["none", "HS256"])("answers 401 to a token that says it was signed with %s", async (alg) => {
+	const [head = "", claims] = (await makeToken(ali)).split(".");
+	const { kid } = JSON.parse(atob(head.replace(/-/g, "+").replace(/_/g, "/")));
+	expect((await listTools(`${encode({ alg, kid })}.${claims}.`)).status).toBe(401);
+	expect((await listTools(`${encode({ alg, kid })}.${claims}.AAAA`)).status).toBe(401);
+});
+
+it("answers 401 to a token signed with a key we don't have", async () => {
+	const [, claims, signature] = (await makeToken(ali)).split(".");
+	const head = encode({ alg: "EdDSA", kid: "unknown" });
+	expect((await listTools(`${head}.${claims}.${signature}`)).status).toBe(401);
+});
+
+it("doesn't accept a token in the address, where it would end up in logs", async () => {
+	const request = mcpRequest("tools/list", {});
+	const url = `${request.url}?access_token=${await makeToken(ali)}`;
+	expect((await exports.default.fetch(new Request(url, request))).status).toBe(401);
+});
+
+it("lets no other website read an answer from /mcp, even with a valid token", async () => {
+	const token = await makeToken(ali);
+	const request = mcpRequest("tools/list", {}, { token });
+	request.headers.set("origin", "https://evil.example");
+	const refused = await exports.default.fetch(request);
+	expect(refused.status).toBe(403);
+	expect(refused.headers.get("access-control-allow-origin")).toBeNull();
+
+	const allowed = await listTools(token);
+	expect(allowed.status).toBe(200);
+	expect(allowed.headers.get("access-control-allow-origin")).toBeNull();
+});
+
+it.each(["https://localhost", "http://preview.example"])(
+	"answers only at its own address, not at %s",
+	async (origin) => {
+		const token = await makeToken(ali);
+		for (const path of ["/mcp", "/api/auth/get-session", "/sign-in"]) {
+			const request = mcpRequest("tools/list", {}, { token });
+			const response = await exports.default.fetch(new Request(origin + path, request));
+			expect(response.status).toBe(421);
+		}
+	},
+);
