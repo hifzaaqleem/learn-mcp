@@ -2,8 +2,8 @@
 
 Live server: https://learn-mcp-step-04.aqleemhifza.workers.dev/mcp
 Route: Semester edition
-Hours: in class TODO · at home TODO · total TODO
-Defence video: TODO
+Hours: in class 4 · at home 5 · total 9
+Defence video: not recorded. For reference, see the screenshots under "Results in Claude and ChatGPT" and my answers under "Defence practice".
 
 ## What I built and how to run it
 
@@ -43,7 +43,10 @@ The first deploy needed the three secrets in a git-ignored file (`npx cf deploy 
 - **CIMD is accepted only from `claude.ai` and `chatgpt.com`.**
 - **The role is looked up on every request**, not stored in the token, so removing or demoting someone works on their next call.
 
-TODO: add, change or cut anything here so that it says why *you* agreed, in your own words.
+Why I agreed with two of these:
+
+- **Google sign-in only:** it avoids password storage, reset flows and credential-stuffing risks by letting Google handle authentication and MFA. The minor trade-off is that users need a Google account.
+- **Checking the role on every request:** one quick D1 lookup means removed or demoted users lose access immediately, instead of keeping it until their token expires.
 
 ## Results in Claude and ChatGPT
 
@@ -61,9 +64,31 @@ TODO: add, change or cut anything here so that it says why *you* agreed, in your
 - **The security review led to three fixes.** Besides the approval page, the server now answers only at its own `https://` address, and `/mcp` no longer lets other websites read its answers.
 - Email addresses are covered in the screenshots because this fork is public.
 
+## Defence practice
+
+Claude quizzed me on the code before my defence video. These are my answers after its corrections.
+
+**1. How does the server know whose notes to show?**
+Claude sends an access token with every request. The server checks it, then reads the user ID and company ID from it. Nothing typed in the chat decides whose notes are shown.
+
+**2. What happens with a fake or expired token?**
+The server answers 401 and no tool runs. It checks the signature, the expiry date, who issued the token, and that it was made for this server (`src/identity.ts`).
+
+**3. Ali types Sara's user ID. Why doesn't he get her notes?**
+The tools have no user ID input. Every note's key starts with the company and user from the token (`src/notes.ts`), so the server only looks under Ali's own keys. `test/isolation.test.ts` proves it with a colleague and with someone in another company.
+
+**4. Sara is removed from the company, but her token is still valid. Can she still read her notes there?**
+No. The server looks up her membership in D1 on every request, so she gets a 403. A 401 means "I don't know who you are", and a 403 means "I know who you are, but you're not allowed".
+
+**5. What happens when I ask Claude to "list my notes"?**
+Claude sends the request with the token to `/mcp`. The server checks the token, then looks up my role in D1. KV returns the notes whose keys start with my company and user, and Claude shows them. D1 knows who I am, and KV keeps my notes.
+
+**6. What is one thing I questioned?**
+Claude had changed the server to show the approval page on every new connection. I connected ChatGPT and told Claude the page still wasn't showing. The server's records showed that ChatGPT got a token seconds after the new version went live, with no new approval. I disconnected and connected again, and the page appeared. The tests had passed, but I only knew it worked once I saw it in the real app.
+
 ## Practice
 
-Practice: TODO
+Practice: 1 B, 2 C, 3 D, 4 A, 5 B, 6 C, 7 A, 8 D, 9 C, 10 A, 11 B, 12 D, 13 C, 14 B, 15 A
 
 ## Reflection
 
