@@ -11,6 +11,8 @@
 		"typecheck": "cf workers types && tsc",
 		"db:migrate": "node --env-file=.dev.vars scripts/migrate.ts",
 		"db:migrate:live": "node --env-file=.dev.vars.production scripts/migrate.ts",
+		"db:seed": "node --env-file=.dev.vars scripts/seed-company.ts",
+		"db:seed:live": "node --env-file=.dev.vars.production scripts/seed-company.ts",
 		"auth:generate": "npx auth@1.7.31 generate --config scripts/auth-schema.ts --output .cloudflare/auth-schema.sql --yes"
 	},
 	"dependencies": {

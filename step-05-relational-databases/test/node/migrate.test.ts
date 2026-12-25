@@ -2,22 +2,15 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client } from "pg";
 import { beforeEach, expect, inject, it, onTestFinished } from "vitest";
-import { directUrl, migrate } from "../../scripts/migrate.ts";
+import { migrate } from "../../scripts/migrate.ts";
+import { withClient } from "./query.ts";
 
 let url: string;
 let folder: string;
 
-async function query(databaseUrl: string, sql: string) {
-	const client = new Client({ connectionString: directUrl(databaseUrl) });
-	await client.connect();
-	try {
-		return (await client.query(sql)).rows;
-	} finally {
-		await client.end();
-	}
-}
+const query = (databaseUrl: string, sql: string) =>
+	withClient(databaseUrl, async (client) => (await client.query(sql)).rows);
 
 const write = (name: string, sql: string) => writeFile(join(folder, name), sql);
 const recorded = async () =>

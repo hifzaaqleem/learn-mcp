@@ -67,17 +67,16 @@ export default defineConfig({
 				test: {
 					name: "db",
 					include: ["test/db/*.test.ts"],
-					exclude: ["test/db/migrate.test.ts"],
 					provide: { migrations },
 					testTimeout: 30_000,
 					deps,
 				},
 			},
 			{
-				// In Node, because that is where the migration runner runs.
+				// In Node, where the scripts run. These tests may write to the database.
 				test: {
-					name: "migrations",
-					include: ["test/db/migrate.test.ts"],
+					name: "node",
+					include: ["test/node/*.test.ts"],
 					testTimeout: 60_000,
 					hookTimeout: 30_000,
 				},
