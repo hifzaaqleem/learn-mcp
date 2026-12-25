@@ -30,6 +30,8 @@ export default defineConfig(({ mode }) => ({
 			BETTER_AUTH_SECRET: bindings.secret(),
 			GOOGLE_CLIENT_ID: bindings.secret(),
 			GOOGLE_CLIENT_SECRET: bindings.secret(),
+			// Neon Postgres, for business data. Locally the step-05-dev branch, live the step-05 branch.
+			DATABASE_URL: bindings.secret(),
 		},
 	},
 }));
