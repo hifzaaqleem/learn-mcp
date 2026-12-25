@@ -3,6 +3,7 @@ import { applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { inject } from "vitest";
 import { COMPANY_CLAIM, getAuth, mcpResource } from "../src/auth.ts";
 import type { Identity } from "../src/identity.ts";
+import worker from "../src/index.ts";
 
 declare module "vitest" {
 	interface ProvidedContext {
@@ -96,3 +97,37 @@ export function mcpRequest(
 		}),
 	});
 }
+
+let visitors = 0;
+
+// A tiny browser: it keeps cookies and never follows a redirect by itself. Each one has its
+// own address, because sign-ins are limited per address.
+export function browser() {
+	const cookies = new Map<string, string>();
+	const address = `203.0.113.${++visitors}`;
+	return async (
+		location: string,
+		form?: object,
+		{ origin = "http://localhost", json = false }: { origin?: string; json?: boolean } = {},
+	) => {
+		const headers = new Headers({ accept: "text/html", "cf-connecting-ip": address });
+		if (cookies.size) headers.set("cookie", [...cookies].map((pair) => pair.join("=")).join("; "));
+		if (form) headers.set("origin", origin);
+		if (json) headers.set("content-type", "application/json");
+		const request = new Request(new URL(location, "http://localhost"), {
+			method: form ? "POST" : "GET",
+			headers,
+			body: form && (json ? JSON.stringify(form) : new URLSearchParams(form as Record<string, string>)),
+			redirect: "manual",
+		});
+		const response = await worker.fetch(request as Parameters<typeof worker.fetch>[0], env);
+		for (const cookie of response.headers.getSetCookie()) {
+			const [, name, value] = cookie.match(/^([^=]+)=([^;]*)/) ?? [];
+			if (!name) continue;
+			if (!value || /max-age=0/i.test(cookie)) cookies.delete(name);
+			else cookies.set(name, value);
+		}
+		return { response, location: response.headers.get("location") ?? "" };
+	};
+}
+export type Browser = ReturnType<typeof browser>;

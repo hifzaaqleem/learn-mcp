@@ -1,10 +1,19 @@
 import { cimd } from "@better-auth/cimd";
 import { mcp } from "@better-auth/mcp";
+import { sso } from "@better-auth/sso";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { jwt, organization } from "better-auth/plugins";
 import { fetchClientMetadata, isTrustedClientUrl } from "./client-metadata.ts";
 import { createPersonalCompany, listCompanies } from "./companies.ts";
+import {
+	approvedOrigins,
+	checkRegistration,
+	joinCompany,
+	requireOwnDomain,
+	returningProvider,
+	ssoOptions,
+} from "./sso.ts";
 
 export interface AuthEnv {
 	AUTH_DB: D1Database;
@@ -12,6 +21,7 @@ export interface AuthEnv {
 	BETTER_AUTH_SECRET: string;
 	GOOGLE_CLIENT_ID: string;
 	GOOGLE_CLIENT_SECRET: string;
+	SSO_PROVIDER_ORIGINS: string;
 }
 
 // What an app may ask for. "notes" is ours: using the notes tools. "offline_access" lets the
@@ -48,6 +58,7 @@ export function createAuth(env: AuthEnv) {
 		baseURL: env.BETTER_AUTH_URL,
 		secret: env.BETTER_AUTH_SECRET,
 		database: db,
+		trustedOrigins: (request) => approvedOrigins(env.SSO_PROVIDER_ORIGINS, request),
 
 		socialProviders: {
 			google: {
@@ -61,12 +72,33 @@ export function createAuth(env: AuthEnv) {
 		account: { encryptOAuthTokens: true },
 
 		databaseHooks: {
+			user: {
+				create: {
+					before: async (user, ctx) => {
+						const provider = await returningProvider(db, ctx);
+						if (provider) requireOwnDomain(provider, user.email);
+					},
+				},
+			},
+			account: {
+				create: {
+					// Before the session below, so new staff land in their company, not a personal one.
+					before: async (account, ctx) => {
+						const provider = await returningProvider(db, ctx);
+						if (provider) await joinCompany(db, provider.organizationId, account.userId);
+					},
+				},
+			},
 			session: {
 				create: {
-					// Runs at every sign-in. On the first one the user has no company, so make one.
-					before: async (session) => {
-						const [first] = await listCompanies(db, session.userId);
-						const company = first ?? (await createPersonalCompany(db, session.userId));
+					// Runs at every sign-in. A user with no company gets a personal one.
+					before: async (session, ctx) => {
+						const provider = await returningProvider(db, ctx);
+						const companies = await listCompanies(db, session.userId);
+						const company =
+							companies.find(({ id }) => id === provider?.organizationId) ??
+							companies[0] ??
+							(await createPersonalCompany(db, session.userId));
 						return { data: { ...session, activeOrganizationId: company.id } };
 					},
 				},
@@ -75,6 +107,7 @@ export function createAuth(env: AuthEnv) {
 
 		hooks: {
 			before: createAuthMiddleware(async (ctx) => {
+				if (ctx.path === "/sso/register") return { context: { body: checkRegistration(ctx.body) } };
 				if (ctx.path !== "/oauth2/authorize") return;
 				// An app may send its request in the address or as a form.
 				const { query, body } = ctx;
@@ -91,7 +124,9 @@ export function createAuth(env: AuthEnv) {
 
 		// The jwt plugin can also hand out tokens to a signed-in browser. They are signed with
 		// the same key as access tokens but skip consent, so both ways to get one are off.
-		disabledPaths: ["/token"],
+		// A company provider is replaced by removing it and adding it again, so every setting
+		// goes through the same checks.
+		disabledPaths: ["/token", "/sso/update-provider"],
 		plugins: [
 			jwt({ disableSettingJwtHeader: true }),
 
@@ -106,6 +141,8 @@ export function createAuth(env: AuthEnv) {
 					beforeUpdateMemberRole: async ({ newRole }) => requireKnownRole(newRole),
 				},
 			}),
+
+			sso(ssoOptions),
 
 			// This is the OAuth server, and it publishes the discovery documents.
 			mcp({

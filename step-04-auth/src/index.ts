@@ -4,6 +4,7 @@ import { getAuth } from "./auth.ts";
 import { getIdentity, type Identity, protectMcp } from "./identity.ts";
 import { handlePage, isPagePath } from "./pages.ts";
 import { createServer } from "./server.ts";
+import { handleSsoPage, SSO_PAGE } from "./sso-page.ts";
 
 // Open subscriptions/listen streams belong to a handler, and handler.notify reaches all of
 // them. So each user has their own handler in each company: with one for everybody, a user
@@ -43,6 +44,7 @@ export default {
 			return (await getAuth(env)).handler(request);
 		}
 		if (isPagePath(pathname)) return handlePage(request, await getAuth(env), env.AUTH_DB);
+		if (pathname === SSO_PAGE) return handleSsoPage(request, await getAuth(env), env.AUTH_DB);
 		if (pathname !== "/mcp") return new Response("Not Found", { status: 404 });
 
 		// The only way to reach the tools. authInfo carries the verified identity to them.

@@ -3,7 +3,7 @@ import { decodeJwt } from "jose";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { fetchClientMetadata, isTrustedClientUrl } from "../src/client-metadata.ts";
 import worker from "../src/index.ts";
-import { applyMigrations, mcpRequest } from "./helpers.ts";
+import { applyMigrations, type Browser, browser, mcpRequest } from "./helpers.ts";
 
 const ORIGIN = "http://localhost";
 const CLAUDE = "https://claude.ai/oauth/mcp-oauth-client-metadata";
@@ -69,36 +69,6 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 let visitors = 0;
-
-// A tiny browser: it keeps cookies and never follows a redirect by itself. Each one has its
-// own address, because sign-ins are limited per address.
-function browser() {
-	const cookies = new Map<string, string>();
-	const address = `203.0.113.${++visitors}`;
-	return async (location: string, form?: Record<string, string>, origin = ORIGIN) => {
-		const headers = new Headers({ accept: "text/html", "cf-connecting-ip": address });
-		if (cookies.size) headers.set("cookie", [...cookies].map((pair) => pair.join("=")).join("; "));
-		if (form) headers.set("origin", origin);
-		const request = new Request(new URL(location, ORIGIN), {
-			method: form ? "POST" : "GET",
-			headers,
-			body: form && new URLSearchParams(form),
-			redirect: "manual",
-		});
-		const response = await worker.fetch(
-			request as Parameters<typeof worker.fetch>[0],
-			env,
-		);
-		for (const cookie of response.headers.getSetCookie()) {
-			const [, name, value] = cookie.match(/^([^=]+)=([^;]*)/) ?? [];
-			if (!name) continue;
-			if (!value || /max-age=0/i.test(cookie)) cookies.delete(name);
-			else cookies.set(name, value);
-		}
-		return { response, location: response.headers.get("location") ?? "" };
-	};
-}
-type Browser = ReturnType<typeof browser>;
 
 const VERIFIER = "a-verifier-that-is-at-least-forty-three-characters-long";
 
@@ -299,7 +269,7 @@ it("refuses a changed link and a form sent from another site", async () => {
 	expect((await visit(changed)).response.status).toBe(400);
 	expect((await visit("/consent")).response.status).toBe(400);
 
-	const forged = await visit(consent.location, { action: "allow" }, "https://evil.example");
+	const forged = await visit(consent.location, { action: "allow" }, { origin: "https://evil.example" });
 	expect(forged.response.status).toBe(403);
 	expect(forged.location).toBe("");
 });

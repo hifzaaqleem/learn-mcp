@@ -20,6 +20,12 @@ export default defineConfig(({ mode }) => ({
 					? "http://localhost:5173"
 					: "https://learn-mcp-step-04.aqleemhifza.workers.dev",
 			),
+			// The identity providers we have approved for single sign-on, separated by commas, such as
+			// "https://acme.okta.com". Empty means that no company can set it up yet.
+			// The Auth0 address is a test provider, approved for "npm run dev" only.
+			SSO_PROVIDER_ORIGINS: bindings.text<string>(
+				mode === "development" ? "https://dev-gnqm2rj04pm1f6an.eu.auth0.com" : "",
+			),
 			// Values are set with: npx cf workers secrets update <NAME>. Locally, in .dev.vars.
 			BETTER_AUTH_SECRET: bindings.secret(),
 			GOOGLE_CLIENT_ID: bindings.secret(),

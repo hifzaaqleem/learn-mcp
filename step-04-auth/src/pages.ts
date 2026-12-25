@@ -1,6 +1,7 @@
 import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
 import type { Auth } from "./auth.ts";
 import { type Company, listCompanies } from "./companies.ts";
+import { findProviderForEmail } from "./sso.ts";
 
 // The three pages a person sees while connecting an app: sign in, choose a company, approve.
 // They are plain HTML forms with no JavaScript.
@@ -17,11 +18,11 @@ const SCOPE_TEXT: Record<string, string> = {
 export const isPagePath = (pathname: string) => PAGES.includes(pathname);
 
 // Names and addresses come from strangers, so they must never be read as HTML.
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
 	return value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }
 
-function page(title: string, body: string, status = 200): Response {
+export function page(title: string, body: string, status = 200): Response {
 	const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -30,6 +31,7 @@ function page(title: string, body: string, status = 200): Response {
 <title>${escapeHtml(title)} - Stockroom Notes</title>
 <style>
 	:root { color-scheme: light dark; }
+	input { font: inherit; width: 100%; box-sizing: border-box; padding: .5rem; margin: .25rem 0; }
 	body { font: 16px/1.5 system-ui, sans-serif; max-width: 26rem; margin: 10vh auto; padding: 0 1rem; }
 	button { font: inherit; padding: .6rem 1rem; margin: .25rem .25rem .25rem 0; cursor: pointer; }
 	code { overflow-wrap: anywhere; }
@@ -53,7 +55,7 @@ function page(title: string, body: string, status = 200): Response {
 	});
 }
 
-const problem = (text: string, status = 400) =>
+export const problem = (text: string, status = 400) =>
 	page("Something went wrong", `<p>${escapeHtml(text)}</p>`, status);
 
 const START_AGAIN = "This sign-in link is not valid or has expired. Go back to your app and connect again.";
@@ -68,7 +70,7 @@ async function readSignedQuery(url: URL, auth: Auth): Promise<URLSearchParams | 
 }
 
 // Goes through Better Auth's own endpoints, so its origin check and rate limits still apply.
-function callAuth(auth: Auth, request: Request, path: string, body: object): Promise<Response> {
+export function callAuth(auth: Auth, request: Request, path: string, body: object): Promise<Response> {
 	const headers = new Headers({ "content-type": "application/json", accept: "application/json" });
 	for (const name of ["cookie", "origin", "user-agent", "cf-connecting-ip"]) {
 		const value = request.headers.get(name);
@@ -84,7 +86,7 @@ function callAuth(auth: Auth, request: Request, path: string, body: object): Pro
 }
 
 // Better Auth answers with JSON that says where to go next. Turn it into a real redirect.
-async function follow(response: Response): Promise<Response> {
+export async function follow(response: Response): Promise<Response> {
 	const result = response.ok ? ((await response.json()) as { url?: string }) : {};
 	if (!result.url) {
 		console.error("sign-in step failed", response.status);
@@ -93,10 +95,16 @@ async function follow(response: Response): Promise<Response> {
 	return redirect(result.url, response);
 }
 
-function redirect(location: string, cookiesFrom: Response): Response {
+export function redirect(location: string, cookiesFrom?: Response): Response {
 	const headers = new Headers({ location, "cache-control": "no-store" });
-	for (const cookie of cookiesFrom.headers.getSetCookie()) headers.append("set-cookie", cookie);
+	for (const cookie of cookiesFrom?.headers.getSetCookie() ?? []) headers.append("set-cookie", cookie);
 	return new Response(null, { status: 303, headers });
+}
+
+// Another site must not be able to press these buttons for the user.
+export async function isFromOurPages(request: Request, auth: Auth): Promise<boolean> {
+	const { baseURL } = await auth.$context;
+	return request.headers.get("origin") === new URL(baseURL).origin;
 }
 
 export async function handlePage(request: Request, auth: Auth, db: D1Database): Promise<Response> {
@@ -109,12 +117,10 @@ export async function handlePage(request: Request, auth: Auth, db: D1Database): 
 
 	if (request.method === "GET") return showPage(url.pathname, query, request, auth, db);
 
-	// Another site must not be able to press these buttons for the user.
-	const { baseURL } = await auth.$context;
-	if (request.headers.get("origin") !== new URL(baseURL).origin) {
+	if (!(await isFromOurPages(request, auth))) {
 		return problem("This form was sent from another site.", 403);
 	}
-	return submitPage(url.pathname, query, await request.formData(), request, auth);
+	return submitPage(url.pathname, query, await request.formData(), request, auth, db);
 }
 
 async function showPage(
@@ -128,7 +134,12 @@ async function showPage(
 		return page(
 			"Sign in",
 			`<p>Sign in to connect your notes.</p>
-			<form method="post"><button>Continue with Google</button></form>`,
+			<form method="post"><button>Continue with Google</button></form>
+			<p>Or use your company account:</p>
+			<form method="post">
+				<label>Work email<br><input name="email" type="email" required autocomplete="email"></label>
+				<button name="action" value="company">Continue</button>
+			</form>`,
 		);
 	}
 
@@ -192,6 +203,7 @@ async function submitPage(
 	form: FormData,
 	request: Request,
 	auth: Auth,
+	db: D1Database,
 ): Promise<Response> {
 	const oauth_query = query.toString();
 	const action = form.get("action");
@@ -200,12 +212,18 @@ async function submitPage(
 		return redirect(`/sign-in?${oauth_query}`, await callAuth(auth, request, "/sign-out", {}));
 	}
 	if (pathname === "/sign-in") {
+		const next = { callbackURL: "/sign-in", errorCallbackURL: "/sign-in", oauth_query };
+		if (action !== "company") {
+			return follow(await callAuth(auth, request, "/sign-in/social", { provider: "google", ...next }));
+		}
+		const email = String(form.get("email") ?? "");
+		const provider = await findProviderForEmail(db, email);
+		if (!provider) return problem("Company sign-in isn't set up for this email address. Go back and try again.");
 		return follow(
-			await callAuth(auth, request, "/sign-in/social", {
-				provider: "google",
-				callbackURL: "/sign-in",
-				errorCallbackURL: "/sign-in",
-				oauth_query,
+			await callAuth(auth, request, "/sign-in/sso", {
+				providerId: provider.providerId,
+				loginHint: email,
+				...next,
 			}),
 		);
 	}

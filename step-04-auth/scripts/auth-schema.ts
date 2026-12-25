@@ -9,4 +9,5 @@ export const auth = createAuth({
 	BETTER_AUTH_SECRET: "only-for-generating-the-schema-not-a-secret",
 	GOOGLE_CLIENT_ID: "unused",
 	GOOGLE_CLIENT_SECRET: "unused",
+	SSO_PROVIDER_ORIGINS: "",
 });
