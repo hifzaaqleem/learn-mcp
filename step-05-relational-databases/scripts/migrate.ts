@@ -5,8 +5,13 @@
 //   npm run db:migrate:live    the branch in .dev.vars.production (step-05)
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { join, resolve } from "node:path";
-import { Client } from "pg";
+import { Client, DatabaseError } from "pg";
+
+// Neon has several addresses, and Node gives each only 250 ms to answer before trying the next.
+// From far away that is sometimes too short, and then every address fails.
+setDefaultAutoSelectFamilyAttemptTimeout(3_000);
 
 const MIGRATIONS = join(import.meta.dirname, "../db/migrations");
 
@@ -18,6 +23,26 @@ export function directUrl(pooled: string): string {
 	const url = new URL(pooled);
 	url.hostname = url.hostname.replace("-pooler.", ".");
 	return url.href;
+}
+
+// For everything that runs in Node. A connection from home can drop while it is being opened, so
+// it tries three times. That is safe, because no SQL has run yet: a query is never repeated.
+export async function connect(databaseUrl: string): Promise<Client> {
+	for (let attempt = 1; ; attempt++) {
+		const client = new Client({
+			connectionString: directUrl(databaseUrl),
+			connectionTimeoutMillis: 8_000,
+		});
+		// A lost connection also fails the query that was running, which the caller sees.
+		client.on("error", () => {});
+		try {
+			await client.connect();
+			return client;
+		} catch (error) {
+			// Postgres itself said no, for example to a wrong password. Asking again won't help.
+			if (error instanceof DatabaseError || attempt === 3) throw error;
+		}
+	}
 }
 
 async function readMigrations(folder: string) {
@@ -39,13 +64,7 @@ async function readMigrations(folder: string) {
 // Returns the names of the files it ran.
 export async function migrate(databaseUrl: string, folder = MIGRATIONS): Promise<string[]> {
 	const files = await readMigrations(folder);
-	const client = new Client({
-		connectionString: directUrl(databaseUrl),
-		connectionTimeoutMillis: 15_000,
-	});
-	// A lost connection also fails the query that was running, which is reported below.
-	client.on("error", () => {});
-	await client.connect();
+	const client = await connect(databaseUrl);
 	try {
 		// A second run waits here until the first one has finished and disconnected.
 		await client.query("SELECT pg_advisory_lock($1)", [LOCK]);

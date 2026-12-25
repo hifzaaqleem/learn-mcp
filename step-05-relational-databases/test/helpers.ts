@@ -36,7 +36,7 @@ export async function addMember(role: string, company?: string): Promise<Identit
 export const authInfoFor = (identity: Identity) => ({
 	token: "",
 	clientId: "test-app",
-	scopes: ["notes"],
+	scopes: ["sales"],
 	extra: { identity },
 });
 
@@ -51,7 +51,7 @@ export async function makeToken(
 		aud: mcpResource(env),
 		sub: userId,
 		azp: "test-app",
-		scope: "openid notes",
+		scope: "openid sales",
 		iat: now,
 		exp: now + 3600,
 		[COMPANY_CLAIM]: companyId,

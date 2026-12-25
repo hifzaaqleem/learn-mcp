@@ -50,7 +50,7 @@ it("answers 401 without a token, and says where to find the sign-in details", as
 	const challenge = response.headers.get("www-authenticate") ?? "";
 	expect(challenge).toMatch(/^Bearer /);
 	expect(challenge).toContain(`resource_metadata="${METADATA}"`);
-	expect(challenge).toContain('scope="notes"');
+	expect(challenge).toContain('scope="sales"');
 
 	// The link really leads to the document.
 	const metadata = await (await exports.default.fetch(METADATA)).json();
@@ -78,12 +78,12 @@ it("answers 401 to a token that was changed, or isn't one", async () => {
 	expect((await listTools("nonsense")).status).toBe(401);
 });
 
-it("answers 403 and names the missing scope when the token doesn't cover notes", async () => {
+it("answers 403 and names the missing scope when the token doesn't cover sales", async () => {
 	const response = await listTools(await makeToken(ali, { scope: "openid" }));
 	expect(response.status).toBe(403);
 	const challenge = response.headers.get("www-authenticate");
 	expect(challenge).toContain('error="insufficient_scope"');
-	expect(challenge).toContain('scope="notes"');
+	expect(challenge).toContain('scope="sales"');
 });
 
 it("gives tools the user, company and role, whatever the arguments say", async () => {

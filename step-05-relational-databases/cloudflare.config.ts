@@ -7,10 +7,7 @@ export default defineConfig(({ mode }) => ({
 		compatibilityDate: "2026-12-22",
 		entrypoint,
 		env: {
-			// The ID printed by: npx cf kv namespaces create --title learn-mcp-step-05-notes
-			// It isn't a secret. Local dev and tests use a simulated namespace instead.
-			NOTES: bindings.kv({ id: "b71b56499fe94b6aae580303398127e7" }),
-			// Sign-in data only: users, sessions, companies and connected apps. Never notes.
+			// Sign-in data only: users, sessions, companies and connected apps. Never sales.
 			// The uuid printed by: npx cf d1 create --name learn-mcp-step-05-auth
 			AUTH_DB: bindings.d1({ id: "b27e2cf8-219e-4193-9548-6073340af8dc" }),
 			// The public address of this Worker. Tokens are issued for it, so it must be exact.

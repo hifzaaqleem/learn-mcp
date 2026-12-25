@@ -24,9 +24,9 @@ export interface AuthEnv {
 	SSO_PROVIDER_ORIGINS: string;
 }
 
-// What an app may ask for. "notes" is ours: using the notes tools. "offline_access" lets the
+// What an app may ask for. "sales" is ours: using the sales tools. "offline_access" lets the
 // app stay connected without asking the user to sign in again every hour.
-export const SCOPES = ["openid", "email", "offline_access", "notes"];
+export const SCOPES = ["openid", "email", "offline_access", "sales"];
 
 // The claim in the access token that says which company the user chose when they connected.
 export const COMPANY_CLAIM = "org_id";
@@ -54,7 +54,7 @@ export function createAuth(env: AuthEnv) {
 	const db = env.AUTH_DB;
 
 	return betterAuth({
-		appName: "Stockroom Notes",
+		appName: "Stockroom Sales",
 		baseURL: env.BETTER_AUTH_URL,
 		secret: env.BETTER_AUTH_SECRET,
 		database: db,

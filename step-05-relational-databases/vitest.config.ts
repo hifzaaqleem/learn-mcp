@@ -49,8 +49,9 @@ export default defineConfig({
 					cloudflareTest({
 						config: true,
 						miniflare: {
-							// Nothing listens there, so a test here can't reach a real database.
-							bindings: { ...testValues, DATABASE_URL: "postgresql://nobody@localhost:1/none" },
+							// No address can end in .invalid, so a test here can't reach a real database, and
+							// fails at once. Windows takes two seconds to refuse an unused port.
+							bindings: { ...testValues, DATABASE_URL: "postgresql://nobody@neon.invalid/none" },
 						},
 					}),
 				],

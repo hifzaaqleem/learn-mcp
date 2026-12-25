@@ -11,8 +11,8 @@ const SCOPE_TEXT: Record<string, string> = {
 	openid: "Know which account you signed in with",
 	email: "See your email address",
 	offline_access: "Stay connected until you disconnect it",
-	notes:
-		"Read, create and delete your customer notes, and, if you are an admin, see who is in your company",
+	sales:
+		"Read your company's sales, including its customers' names and cities, and, if you are an admin, see who is in your company",
 };
 
 export const isPagePath = (pathname: string) => PAGES.includes(pathname);
@@ -28,7 +28,7 @@ export function page(title: string, body: string, status = 200): Response {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)} - Stockroom Notes</title>
+<title>${escapeHtml(title)} - Stockroom Sales</title>
 <style>
 	:root { color-scheme: light dark; }
 	input { font: inherit; width: 100%; box-sizing: border-box; padding: .5rem; margin: .25rem 0; }
@@ -133,7 +133,7 @@ async function showPage(
 	if (pathname === "/sign-in") {
 		return page(
 			"Sign in",
-			`<p>Sign in to connect your notes.</p>
+			`<p>Sign in to connect your sales data.</p>
 			<form method="post"><button>Continue with Google</button></form>
 			<p>Or use your company account:</p>
 			<form method="post">
@@ -163,7 +163,7 @@ async function showPage(
 	const scopes = (query.get("scope") ?? "").split(" ").filter(Boolean);
 	return page(
 		"Connect an app",
-		`<p>An app that calls itself <strong>${escapeHtml(client.client_name ?? "Unnamed app")}</strong> wants to use your notes in <strong>${escapeHtml(company.name)}</strong>.</p>
+		`<p>An app that calls itself <strong>${escapeHtml(client.client_name ?? "Unnamed app")}</strong> wants to read the sales data of <strong>${escapeHtml(company.name)}</strong>.</p>
 		<p>${whoIsAsking(clientId)} You will be sent to <code>${escapeHtml(destination(query.get("redirect_uri") ?? ""))}</code>.</p>
 		<p>It will be able to:</p>
 		<ul>${scopes.map((scope) => `<li>${escapeHtml(SCOPE_TEXT[scope] ?? scope)}</li>`).join("")}</ul>
@@ -182,7 +182,7 @@ function companyForm(companies: Company[]): string {
 		({ id, name }) =>
 			`<button name="company" value="${escapeHtml(id)}">${escapeHtml(name)}</button>`,
 	);
-	return `<p>The app will only see your notes in the company you choose.</p>
+	return `<p>The app will only see the sales of the company you choose.</p>
 		<form method="post">${buttons.join("")}</form>`;
 }
 

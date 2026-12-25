@@ -1,10 +1,9 @@
-import { Client } from "pg";
-import { directUrl } from "../../scripts/migrate.ts";
+import type { Client } from "pg";
+import { connect } from "../../scripts/migrate.ts";
 
 // The server's own helper is read-only, so tests that write use this one.
 export async function withClient<T>(databaseUrl: string, run: (client: Client) => Promise<T>) {
-	const client = new Client({ connectionString: directUrl(databaseUrl) });
-	await client.connect();
+	const client = await connect(databaseUrl);
 	try {
 		return await run(client);
 	} finally {

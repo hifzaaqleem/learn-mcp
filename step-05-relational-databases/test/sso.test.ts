@@ -85,7 +85,7 @@ async function authorizeUrl(): Promise<string> {
 		client_id: APP,
 		redirect_uri: APP_CALLBACK,
 		response_type: "code",
-		scope: "openid email offline_access notes",
+		scope: "openid email offline_access sales",
 		state: "app-state",
 		code_challenge: base64url(String.fromCharCode(...new Uint8Array(digest))),
 		code_challenge_method: "S256",
@@ -184,8 +184,13 @@ it("lets staff sign in with their company account, as members of that company on
 	const { access_token } = (await response.json()) as { access_token: string };
 	expect(decodeJwt(access_token)).toMatchObject({ iss: `${ORIGIN}/api/auth`, org_id: organizationId });
 
-	// Our rules still decide: a member can use the notes, but not the admin tool.
-	expect(await (await callMcp(access_token, "list_notes")).text()).not.toContain('"isError":true');
+	// Our rules still decide: a member can use the sales tools, but not the admin tool. There is
+	// no Neon in these tests, so getting as far as the database shows that they were let in.
+	const log = vi.spyOn(console, "error").mockImplementation(() => {});
+	expect(await (await callMcp(access_token, "describe_schema")).text()).toContain(
+		"Could not read the sales database",
+	);
+	log.mockRestore();
 	expect(await (await callMcp(access_token, "list_company_members")).text()).toContain("403");
 });
 
@@ -195,10 +200,10 @@ it("keeps someone out after an admin removes them, even if they sign in again", 
 	await staffSignIn(browser(), "yusuf@acme.example");
 	const [yusuf] = await membershipsOf("yusuf@acme.example");
 	const token = await makeToken({ userId: yusuf?.userId ?? "", companyId: organizationId });
-	expect((await callMcp(token, "list_notes")).status).toBe(200);
+	expect((await callMcp(token, "list_company_members")).status).toBe(200);
 
 	await env.AUTH_DB.prepare("DELETE FROM member WHERE userId = ?").bind(yusuf?.userId).run();
-	expect((await callMcp(token, "list_notes")).status).toBe(403);
+	expect((await callMcp(token, "list_company_members")).status).toBe(403);
 	await staffSignIn(browser(), "yusuf@acme.example");
 	const companies = (await membershipsOf("yusuf@acme.example")).map(({ company }) => company);
 	expect(companies).not.toContain(organizationId);

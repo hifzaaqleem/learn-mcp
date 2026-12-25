@@ -1,17 +1,23 @@
 import type { Client } from "pg";
-import { expect, inject, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, inject, it } from "vitest";
+import { connect } from "../../scripts/migrate.ts";
 import { seedCompany } from "../../scripts/seed-company.ts";
-import { withClient } from "./query.ts";
 
-// Runs the test in a transaction that is never committed.
-const attempt = (run: (client: Client) => Promise<unknown>) =>
-	withClient(inject("databaseUrl"), async (client) => {
-		await client.query("BEGIN");
-		await run(client);
-	});
+// One connection for all these tests, each in a transaction that is undone. With a connection
+// each, one that dropped halfway left its rows locked, and the next tests waited for them.
+let client: Client;
+beforeAll(async () => {
+	client = await connect(inject("databaseUrl"));
+});
+afterAll(() => client.end());
+beforeEach(async () => {
+	await client.query("BEGIN");
+});
+afterEach(async () => {
+	await client.query("ROLLBACK");
+});
 
-const one = async (sql: string, values: unknown[] = []) =>
-	withClient(inject("databaseUrl"), async (client) => (await client.query(sql, values)).rows[0]);
+const one = async (sql: string, values: unknown[] = []) => (await client.query(sql, values)).rows[0];
 
 const COUNTS = `
 	SELECT
@@ -39,22 +45,21 @@ it("keeps the newest city, and the price of each sale", async () => {
 	expect(rice).toEqual({ list_price: 2000, before: 1850, after: 2000 });
 });
 
-it("no longer has the three anomalies", () =>
-	attempt(async (client) => {
-		const update = await client.query(
-			"UPDATE customers SET email = 'new@cliftonmart.example' WHERE org_id = 'demo' AND name = 'Clifton Mart'",
-		);
-		expect(update.rowCount).toBe(1);
+it("no longer has the three anomalies", async () => {
+	const update = await client.query(
+		"UPDATE customers SET email = 'new@cliftonmart.example' WHERE org_id = 'demo' AND name = 'Clifton Mart'",
+	);
+	expect(update.rowCount).toBe(1);
 
-		await client.query(
-			"INSERT INTO products (org_id, category_id, name, list_price) SELECT org_id, category_id, 'Honey 500g', 950 FROM categories WHERE org_id = 'demo' AND name = 'Grains'",
-		);
+	await client.query(
+		"INSERT INTO products (org_id, category_id, name, list_price) SELECT org_id, category_id, 'Honey 500g', 950 FROM categories WHERE org_id = 'demo' AND name = 'Grains'",
+	);
 
-		await client.query("DELETE FROM order_items WHERE org_id = 'demo' AND order_id = 1066");
-		await client.query("DELETE FROM orders WHERE org_id = 'demo' AND order_id = 1066");
-		const saffron = await client.query("SELECT 1 FROM products WHERE org_id = 'demo' AND name = 'Saffron 1g'");
-		expect(saffron.rowCount).toBe(1);
-	}));
+	await client.query("DELETE FROM order_items WHERE org_id = 'demo' AND order_id = 1066");
+	await client.query("DELETE FROM orders WHERE org_id = 'demo' AND order_id = 1066");
+	const saffron = await client.query("SELECT 1 FROM products WHERE org_id = 'demo' AND name = 'Saffron 1g'");
+	expect(saffron.rowCount).toBe(1);
+});
 
 const CHECK = "23514";
 const NOT_NULL = "23502";
@@ -73,18 +78,16 @@ it.each([
 	["an order for another company's customer", "INSERT INTO orders VALUES ('a', 2, 7, '2026-01-01')", FOREIGN_KEY],
 	["another company's product in an order", "INSERT INTO order_items VALUES ('a', 1, 7, 5, 10)", FOREIGN_KEY],
 	["deleting a customer who has orders", "DELETE FROM customers WHERE org_id = 'a'", FOREIGN_KEY],
-])("refuses %s", (_, sql, code) =>
-	attempt(async (client) => {
-		// Company b owns customer 7 and product 7. Company a has neither.
-		await client.query(`
-			INSERT INTO customers VALUES ('a', 1, 'A', 'a@a.example', 'Karachi'), ('b', 7, 'B', 'b@b.example', 'Karachi');
-			INSERT INTO categories VALUES ('a', 1, 'Food'), ('b', 1, 'Food');
-			INSERT INTO products VALUES ('a', 1, 1, 'Rice', 10), ('a', 2, 1, 'Flour', 10), ('b', 7, 1, 'Rice', 10);
-			INSERT INTO orders VALUES ('a', 1, 1, '2026-01-01');
-			INSERT INTO order_items VALUES ('a', 1, 1, 5, 10);`);
-		await expect(client.query(sql)).rejects.toMatchObject({ code });
-	}),
-);
+])("refuses %s", async (_, sql, code) => {
+	// Company b owns customer 7 and product 7. Company a has neither.
+	await client.query(`
+		INSERT INTO customers VALUES ('a', 1, 'A', 'a@a.example', 'Karachi'), ('b', 7, 'B', 'b@b.example', 'Karachi');
+		INSERT INTO categories VALUES ('a', 1, 'Food'), ('b', 1, 'Food');
+		INSERT INTO products VALUES ('a', 1, 1, 'Rice', 10), ('a', 2, 1, 'Flour', 10), ('b', 7, 1, 'Rice', 10);
+		INSERT INTO orders VALUES ('a', 1, 1, '2026-01-01');
+		INSERT INTO order_items VALUES ('a', 1, 1, 5, 10);`);
+	await expect(client.query(sql)).rejects.toMatchObject({ code });
+});
 
 it("copies the demo sales to a company once, and leaves the demo alone", async () => {
 	const company = crypto.randomUUID();

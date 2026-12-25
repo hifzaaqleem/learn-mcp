@@ -62,6 +62,6 @@ export function protectMcp(
 				extra: { identity },
 			});
 		},
-		{ resource: mcpResource(env), requiredScopes: ["notes"] },
+		{ resource: mcpResource(env), requiredScopes: ["sales"] },
 	);
 }

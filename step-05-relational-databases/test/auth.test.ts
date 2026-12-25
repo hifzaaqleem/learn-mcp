@@ -78,7 +78,7 @@ async function authorizeUrl(extra: Record<string, string> = {}): Promise<string>
 		client_id: CLAUDE,
 		redirect_uri: CLAUDE_CALLBACK,
 		response_type: "code",
-		scope: "openid email offline_access notes",
+		scope: "openid email offline_access sales",
 		state: "app-state",
 		code_challenge: base64url(digest),
 		code_challenge_method: "S256",
@@ -135,7 +135,7 @@ it("publishes where to sign in and which apps it accepts", async () => {
 	expect(resource).toMatchObject({
 		resource: `${ORIGIN}/mcp`,
 		authorization_servers: [`${ORIGIN}/api/auth`],
-		scopes_supported: ["notes"],
+		scopes_supported: ["sales"],
 	});
 
 	const server = await (

@@ -3,8 +3,7 @@
 //   npm run db:seed -- <company id>         on the branch in .dev.vars (step-05-dev)
 //   npm run db:seed:live -- <company id>    on the branch in .dev.vars.production (step-05)
 import { resolve } from "node:path";
-import { Client } from "pg";
-import { directUrl } from "./migrate.ts";
+import { connect, directUrl } from "./migrate.ts";
 
 const DEMO = "demo";
 
@@ -21,13 +20,7 @@ const TABLES = {
 
 // Returns false, and changes nothing, if the company already has sales data.
 export async function seedCompany(databaseUrl: string, companyId: string): Promise<boolean> {
-	const client = new Client({
-		connectionString: directUrl(databaseUrl),
-		connectionTimeoutMillis: 15_000,
-	});
-	// A lost connection also fails the query that was running.
-	client.on("error", () => {});
-	await client.connect();
+	const client = await connect(databaseUrl);
 	try {
 		await client.query("BEGIN");
 		const { rowCount } = await client.query("SELECT 1 FROM customers WHERE org_id = $1 LIMIT 1", [
