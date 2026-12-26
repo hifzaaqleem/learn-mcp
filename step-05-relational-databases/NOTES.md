@@ -136,11 +136,13 @@ erDiagram
 | Which customers haven't ordered for a while? | Madina Cash & Carry quiet the longest, last order 19 September 2026 | Facts correct: Madina has been quiet the longest, 69 days. But it said to call Shaheen Grocers first, because they are also overdue and buy about twice as much. It marked the usual gap between orders as its own estimate, and said to check for December orders first | Facts correct for all eight customers. It said to call Madina first, because they have been quiet the longest. It counted the days to today, 26 December, so Madina shows 98 days and not 69. It didn't mention that the database has no sales after 27 November |
 | Why did the old spreadsheet show two cities for one customer? | Bismillah Traders: Lahore on 6 orders, Faisalabad on 3 | Correct, using `compare_designs`. It said Faisalabad is most likely right but the data can't prove it, so check with the customer. One guess was wrong: it said the city changed between September and November, but Faisalabad first appears on 14 July. The tool gave only the latest order for each city. When I asked when the second city first appeared, it worked out 14 July correctly by matching order amounts to each city's total, and said that it had worked this out and not read it | Customer, cities and order counts correct. It said the tool gives only the latest date for each city, so it couldn't tell when the second city first appeared, and it didn't guess. It said to use Faisalabad, but to confirm it with the customer. One small mistake: it called the 6 and 3 orders "rows" |
 
+**What these tests changed.** The answers above came from the first version of the tools. Claude had to add up the month's total itself, and neither app could read when the second city first appeared. Now `answer_business_question` also returns the total orders and revenue for the period, and `compare_designs` returns the first order date for each city. After the deploy, the live server gave 9 orders and Rs 396,880 for November, and 14 July 2026 for Faisalabad.
+
 **Before any sales were loaded,** the model answered that the company had no sales data yet. It worked out that "last month" was November 2026, and it didn't make up any customers. After the demo sales were copied, the same tool gave Karachi Foods.
 
 ## Practice
 
-TODO: answer the fifteen questions in the README without AI, before opening the answers. For example: `Practice: 1 B, 2 D, 3 A, …`
+Practice: 1 C, 2 A, 3 D, 4 B, 5 A, 6 C, 7 B, 8 D, 9 A, 10 C, 11 D, 12 C, 13 B, 14 B, 15 A
 
 ## Reflection
 

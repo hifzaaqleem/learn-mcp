@@ -4,12 +4,8 @@ Made by the work-checker skill (scripts/check.py). No AI: the same files always 
 
 **Read:** `step-05-relational-databases\README.md` (its Submission checklist); the files in `step-05-relational-databases`; git (tracked files, tags, changes); `npm run typecheck`, `npm test` and the architecture check; the live /mcp URL, called without signing in
 
-## Exceptions to look into (13)
+## Exceptions to look into (9)
 
-- [ ] Files the step asks for: `claude.png` is missing
-- [ ] NOTES.md: no `Route:` line, or more than one route left in it (layout in docs/notes-template.md)
-- [ ] NOTES.md: no `Hours:` line with numbers (layout in docs/notes-template.md)
-- [ ] NOTES.md: no `Practice:` line: step 22's scorer reads it (not graded)
 - [ ] Secrets: looks like a Postgres connection string with a password: if it is real and was ever committed, rotate it, then remove it
 - [ ] Secrets: looks like a secret assigned in code or config: if it is real and was ever committed, rotate it, then remove it
 - [ ] Secrets: looks like a secret assigned in code or config: if it is real and was ever committed, rotate it, then remove it
@@ -30,7 +26,7 @@ Made by the work-checker skill (scripts/check.py). No AI: the same files always 
 | `cloudflare.config.ts` | yes |
 | `tsconfig.json` | yes |
 | `NOTES.md` | yes |
-| `claude.png` | **no**: `claude.png` is missing |
+| `claude.png` | yes |
 | `chatgpt.png` | yes |
 | `.dev.vars.example` | yes |
 
@@ -40,9 +36,9 @@ Made by the work-checker skill (scripts/check.py). No AI: the same files always 
 | --- | --- |
 | NOTES.md starts with the live /mcp URL | yes |
 | The URL is this step's Worker | yes |
-| A Route line (one route kept) | **no**: no `Route:` line, or more than one route left in it (layout in docs/notes-template.md) |
-| An Hours line with your hours | **no**: no `Hours:` line with numbers (layout in docs/notes-template.md) |
-| Practice answers line (`Practice: 1 B, 2 D, …`) | **no**: no `Practice:` line: step 22's scorer reads it (not graded) |
+| A Route line (one route kept) | yes |
+| An Hours line with your hours | yes |
+| Practice answers line (`Practice: 1 B, 2 D, …`) | yes |
 | Reflection: what you learned | yes |
 | Reflection: what was hard and how you got past it | yes |
 | Reflection: what you will learn next on your own | yes |
@@ -59,7 +55,7 @@ Made by the work-checker skill (scripts/check.py). No AI: the same files always 
 | `dist/` (build output) is not committed | yes |
 | A lockfile is committed | yes |
 | Tag step-05-done | not checked: not tagged yet: tag the commit in GitHub Desktop once the step is finished |
-| Everything is committed | not checked: 15 changed or new file(s) not committed yet (review them in GitHub Desktop) |
+| Everything is committed | not checked: 1 changed or new file(s) not committed yet (review them in GitHub Desktop) |
 
 **Secrets**
 
@@ -101,7 +97,7 @@ Made by the work-checker skill (scripts/check.py). No AI: the same files always 
 | --- | --- |
 | `npm run typecheck` passes | yes |
 | `npm test` passes | yes |
-| `test` summary | yes: Test Files  10 passed (10) / Tests  133 passed (133) / Duration  43.63s (tests 54%, transform 37%, import 8%, worker 2%) |
+| `test` summary | yes: Test Files  10 passed (10) / Tests  133 passed (133) / Duration  43.33s (tests 54%, transform 36%, import 9%, worker 1%) |
 
 **The live server (--live)**
 
@@ -113,5 +109,11 @@ Made by the work-checker skill (scripts/check.py). No AI: the same files always 
 | It refuses a made-up token | yes |
 | Tools behind sign-in | not checked: the checker never signs in, so test them yourself in Claude and ChatGPT (your screenshots) |
 
+**Saved checker reports**
 
-Seal (lets `stepcheck` confirm this report is unedited): e0b6fcbf3012b3ab
+| Check | Result |
+| --- | --- |
+| `step-05-relational-databases\step-check.md` is unedited | yes |
+
+
+Seal (lets `stepcheck` confirm this report is unedited): 99be1152804160ef
