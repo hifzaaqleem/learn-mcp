@@ -1,6 +1,31 @@
 # Step 05 notes: Relational databases and normal forms
 
-Live server: not deployed yet
+Live server: https://learn-mcp-step-05.aqleemhifza.workers.dev/mcp
+
+Route: Semester edition
+
+Hours: in class 4 · at home 4 · total 8
+
+## What it is and how to run it
+
+An MCP server that answers questions about a company's sales. The sales are in Neon Postgres. Cloudflare D1 keeps only the sign-in data. The notes tools from step 04 are gone.
+
+| Tool | What it does |
+|---|---|
+| `describe_schema` | Lists the tables, columns, keys and rules, read from Postgres itself |
+| `answer_business_question` | Answers one of ten named questions, with optional dates and a row limit |
+| `compare_designs` | Asks the old spreadsheet and the new tables for revenue by city, and lists the differences and anomalies |
+| `list_company_members` | Lists the people in the company, for admins only |
+
+To run it:
+
+1. Run `npm install`, and copy `.dev.vars.example` to `.dev.vars` with your own values.
+2. Create the sign-in tables on this computer: `npx cf d1 migrations apply <database-id> --local`
+3. Create the sales tables on the Neon branch in `.dev.vars`: `npm run db:migrate`
+4. Start the server with `npm run dev`, and connect the MCP Inspector to `http://localhost:5173/mcp`.
+5. Sign in, then copy the demo sales to your company: `npm run db:seed -- <company id>`
+
+`npm test` needs a Neon API key in `.env`. It makes its own Neon branch and deletes it afterwards. `npm run test:worker` needs no database.
 
 ## From one spreadsheet to five tables
 
@@ -91,3 +116,34 @@ erDiagram
 
 - **`org_id` is the company, and it is in every key.** An order can only point to a customer of the same company. Postgres refuses anything else, even if our code has a mistake.
 - **Postgres also refuses** a quantity of zero or less, a negative price, a missing value, two customers with the same email in one company, and deleting a customer who has orders. `test/node/schema.test.ts` tries each of these.
+
+## Decisions
+
+- **The model never sends SQL.** It picks one of ten questions by name and can send dates and a limit. Every query is fixed in `src/sales.ts`, and values travel separately as parameters.
+- **The company comes from the sign-in, never from a tool's input.** A test with two companies checks that neither sees the other's sales.
+- **Every query runs in a read-only transaction,** so Postgres refuses a write even if the code has a mistake.
+- **A small migration runner of our own** (`scripts/migrate.ts`). It runs plain SQL files in order, each in one transaction, and refuses a file that was changed after it ran.
+- **Separate Neon branches.** `step-05` is for the live server, `step-05-dev` is for experiments, and each test run gets a new branch. So an experiment can't break the live server.
+- **Tests use a real Postgres, not a mock,** because a mock can't catch a wrong SQL statement. The ten answers are compared with totals worked out by hand.
+
+## Results in Claude and ChatGPT
+
+| Prompt | Expected | Claude | ChatGPT |
+|---|---|---|---|
+| Explain how my company's sales database is designed | Five linked tables, and why the price is stored twice | Correct, with the right row counts. It used Basmati Rice (Rs 1,850, now Rs 2,000) to explain the two prices. It also noticed two limits by itself: a customer's old city isn't kept, and a product can have only one price in an order | Correct, with the right row counts, the links between the tables and why there are two prices. Its price example used made-up rice prices (Rs 100, 120 and 150), and it said so |
+| Which customers bought the most from us last month? | Karachi Foods, 4 orders, Rs 180,360 | All five customers correct, using `answer_business_question`. But it added up the total itself and got it wrong: Rs 416,880 instead of Rs 396,880. So its 43% share for Karachi Foods should be 45%. When I asked for the total directly, it took it from the database, said its first sum was wrong, and gave Rs 396,880 and 45.4% | All correct: five customers, 9 orders, Rs 396,880 and 45.44%. My question already asked for the total and the share |
+| How has our monthly revenue changed? Best and worst month? | March 2026, Rs 522,300, and January 2026, Rs 216,320 | Correct, using `answer_business_question`, with a chart. This time its own sums were right too, such as the year's total of Rs 4,077,640. It warned that 6 to 10 orders a month is too few to call the 8% rise a firm trend | Figures all correct, with a chart, the total of Rs 4,077,640 and the average of Rs 339,803. But it said revenue is growing by comparing only the first and last months (+26.3%), which is weak evidence when the months go up and down so much |
+| Which customers haven't ordered for a while? | Madina Cash & Carry quiet the longest, last order 19 September 2026 | Facts correct: Madina has been quiet the longest, 69 days. But it said to call Shaheen Grocers first, because they are also overdue and buy about twice as much. It marked the usual gap between orders as its own estimate, and said to check for December orders first | Facts correct for all eight customers. It said to call Madina first, because they have been quiet the longest. It counted the days to today, 26 December, so Madina shows 98 days and not 69. It didn't mention that the database has no sales after 27 November |
+| Why did the old spreadsheet show two cities for one customer? | Bismillah Traders: Lahore on 6 orders, Faisalabad on 3 | Correct, using `compare_designs`. It said Faisalabad is most likely right but the data can't prove it, so check with the customer. One guess was wrong: it said the city changed between September and November, but Faisalabad first appears on 14 July. The tool gave only the latest order for each city. When I asked when the second city first appeared, it worked out 14 July correctly by matching order amounts to each city's total, and said that it had worked this out and not read it | Customer, cities and order counts correct. It said the tool gives only the latest date for each city, so it couldn't tell when the second city first appeared, and it didn't guess. It said to use Faisalabad, but to confirm it with the customer. One small mistake: it called the 6 and 3 orders "rows" |
+
+**Before any sales were loaded,** the model answered that the company had no sales data yet. It worked out that "last month" was November 2026, and it didn't make up any customers. After the demo sales were copied, the same tool gave Karachi Foods.
+
+## Practice
+
+TODO: answer the fifteen questions in the README without AI, before opening the answers. For example: `Practice: 1 B, 2 D, 3 A, …`
+
+## Reflection
+
+- What I learned: In the old spreadsheet one customer had two cities, because the customer's city was typed repeatedly on every order row, making it easy for typos or old values to stick around. The new tables fix this by storing each customer's city only once in the customers table and linking orders to it by customer ID.
+- What was hard, and how I got past it: I wasn't sure whether to run the migration or deploy first. I asked before allowing it, and learned that the migration comes first, because the live server's queries would fail if they tried to read tables that didn't exist yet. When I first asked who bought the most last month, the answer was that there was no sales data. The reason was that my sign-in only sees my own company, which was still empty, while the seeded sales belonged to the demo company.
+- What I will learn next on my own: Writing and running a safe schema migration on a Neon branch, because I want to be comfortable evolving a live Postgres database without breaking existing data or tools.

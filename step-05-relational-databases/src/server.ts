@@ -51,7 +51,7 @@ function schemaText({ tables }: Schema): string {
 		.join("\n\n");
 }
 
-function answerText({ question, rows, hasMore, firstSale, lastSale }: Answer): string {
+function answerText({ question, rows, hasMore, total, firstSale, lastSale }: Answer): string {
 	if (!lastSale) return NO_SALES;
 	const [first] = rows;
 	return [
@@ -59,6 +59,7 @@ function answerText({ question, rows, hasMore, firstSale, lastSale }: Answer): s
 		...(first
 			? [Object.keys(first).join(" | "), ...rows.map((row) => Object.values(row).map((value) => value ?? "none").join(" | "))]
 			: ["Nothing matches these dates."]),
+		`All sales in this period: ${total.orders} orders, ${rupees(total.revenue)}.`,
 		...(hasMore ? ["There are more rows. Ask again with a higher limit to see them."] : []),
 	].join("\n");
 }
@@ -76,7 +77,7 @@ function comparisonText(result: Comparison): string {
 		"Problems in the spreadsheet:",
 		...result.customersWithSeveralCities.map(
 			({ customer, spreadsheetCities, tablesCity }) =>
-				`- ${customer} has several cities: ${spreadsheetCities.map(({ city, orders, lastOrder }) => `${city} on ${orders} orders, last on ${lastOrder}`).join("; ")}. The tables store one: ${tablesCity}, from the newest order.`,
+				`- ${customer} has several cities: ${spreadsheetCities.map(({ city, orders, firstOrder, lastOrder }) => `${city} on ${orders} orders, first on ${firstOrder}, last on ${lastOrder}`).join("; ")}. The tables store one: ${tablesCity}, from the newest order.`,
 		),
 		`- Customer details are typed ${spreadsheet} times. The tables store them ${tables} times, once per customer.`,
 		`- ${result.cellsWithSeveralValues} rows hold several products in one cell.`,
@@ -132,7 +133,7 @@ export function createServer(authDb: D1Database, databaseUrl: string): McpServer
 		{
 			title: "Answer a sales question",
 			description:
-				"Answer a question about the company's own sales with exact figures from its database. Use when the user asks about revenue, orders, products, customers, cities or prices, such as who bought the most last month. Choose the closest of ten fixed questions, and add dates to limit the period. Amounts are in Pakistani rupees. The result also gives the dates of the first and latest sale, which shows what \"last month\" can mean for this data. It can't run other queries or SQL. To explain the tables use describe_schema, and for problems in the old spreadsheet use compare_designs.",
+				"Answer a question about the company's own sales with exact figures from its database. Use when the user asks about revenue, orders, products, customers, cities or prices, such as who bought the most last month. Choose the closest of ten fixed questions, and add dates to limit the period. Amounts are in Pakistani rupees. The result also gives the total orders and revenue for the whole period, and the dates of the first and latest sale, which shows what \"last month\" can mean for this data. It can't run other queries or SQL. To explain the tables use describe_schema, and for problems in the old spreadsheet use compare_designs.",
 			inputSchema: z
 				.object({
 					question: z.enum(QUESTION_NAMES).describe(`Which question to answer. ${QUESTION_GUIDE}.`),

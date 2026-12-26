@@ -143,6 +143,7 @@ it.each(Object.entries(ANSWERS) as [Question, object[]][])(
 			question,
 			rows,
 			hasMore: false,
+			total: { orders: 4, revenue: 1550 },
 			firstSale: "2026-01-10",
 			lastSale: "2026-03-15",
 		});
@@ -150,7 +151,8 @@ it.each(Object.entries(ANSWERS) as [Question, object[]][])(
 );
 
 it("counts both the first and the last day of a period", async () => {
-	const { rows } = await ask(ali, "monthly_revenue", { from: "2026-01-20", to: "2026-02-05" });
+	const { rows, total } = await ask(ali, "monthly_revenue", { from: "2026-01-20", to: "2026-02-05" });
+	expect(total).toEqual({ orders: 2, revenue: 1000 });
 	expect(rows).toEqual([
 		{ month: "2026-02", orders: 1, revenue: 900 },
 		{ month: "2026-01", orders: 1, revenue: 100 },
@@ -162,9 +164,13 @@ it("says when there is more, when nothing matches, and when there are no sales a
 	expect(short.rows).toEqual([ANSWERS.top_products[0]]);
 	expect(short.hasMore).toBe(true);
 	expect(short.text).toContain("higher limit");
+	// The total still counts the rows that the limit left out.
+	expect(short.total).toEqual({ orders: 4, revenue: 1550 });
+	expect(short.text).toContain("4 orders, Rs 1,550");
 
 	const quiet = await ask(ali, "top_products", { from: "2027-01-01" });
 	expect(quiet.rows).toEqual([]);
+	expect(quiet.total).toEqual({ orders: 0, revenue: 0 });
 	expect(quiet.text).toContain("Nothing matches these dates");
 
 	expect((await ask(newcomer, "top_products")).text).toContain("no sales data yet");
@@ -182,8 +188,8 @@ it("compares the spreadsheet with the tables, and finds the anomalies", async ()
 			{
 				customer: "Ali Store",
 				spreadsheetCities: [
-					{ city: "Hyderabad", orders: 1, lastOrder: "2026-01-10" },
-					{ city: "Karachi", orders: 1, lastOrder: "2026-02-05" },
+					{ city: "Hyderabad", orders: 1, firstOrder: "2026-01-10", lastOrder: "2026-01-10" },
+					{ city: "Karachi", orders: 1, firstOrder: "2026-02-05", lastOrder: "2026-02-05" },
 				],
 				tablesCity: "Karachi",
 			},

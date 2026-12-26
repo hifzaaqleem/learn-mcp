@@ -130,6 +130,10 @@ export const answerSchema = z.object({
 	question: z.enum(QUESTION_NAMES),
 	rows: z.array(z.record(z.string(), z.union([z.string(), z.number(), z.null()]))),
 	hasMore: z.boolean().describe("True if there are more rows than the limit"),
+	// Without it the model adds the rows up itself, and it once got that wrong.
+	total: z
+		.object({ orders: z.number().int(), revenue: z.number() })
+		.describe("All the company's sales in the period, including any rows beyond the limit"),
 	firstSale: date.nullable().describe("The company's first order date. Null if it has no sales"),
 	lastSale: date.nullable().describe("The company's latest order date. Null if it has no sales"),
 });
@@ -148,6 +152,10 @@ export async function answerQuestion(
 		to ?? null,
 		limit + 1,
 	]);
+	const total = await db.query(
+		`${SALES} SELECT count(DISTINCT order_id)::int AS orders, coalesce(sum(amount), 0)::float8 AS revenue FROM sales`,
+		[companyId, from ?? null, to ?? null],
+	);
 	const period = await db.query(
 		`SELECT to_char(min(order_date), 'YYYY-MM-DD') AS first, to_char(max(order_date), 'YYYY-MM-DD') AS last
 		 FROM orders WHERE org_id = $1`,
@@ -157,6 +165,7 @@ export async function answerQuestion(
 		question,
 		rows: rows.slice(0, limit),
 		hasMore: rows.length > limit,
+		total: total.rows[0],
 		firstSale: period.rows[0].first,
 		lastSale: period.rows[0].last,
 	};
@@ -276,7 +285,12 @@ export const comparisonSchema = z.object({
 			z.object({
 				customer: z.string(),
 				spreadsheetCities: z.array(
-					z.object({ city: z.string(), orders: z.number().int(), lastOrder: date }),
+					z.object({
+						city: z.string(),
+						orders: z.number().int(),
+						firstOrder: date,
+						lastOrder: date,
+					}),
 				),
 				tablesCity: z.string().nullable().describe("The one city stored in the customers table"),
 			}),
@@ -314,11 +328,13 @@ export async function compareDesigns(db: Database, { companyId }: Company): Prom
 		`${FLAT},
 		seen AS (
 			SELECT customer_email, customer_name, customer_city AS city,
-				count(DISTINCT order_id)::int AS orders, max(order_date) AS last_order
+				count(DISTINCT order_id)::int AS orders,
+				min(order_date) AS first_order, max(order_date) AS last_order
 			FROM flat GROUP BY customer_email, customer_name, customer_city
 		)
 		SELECT seen.customer_name AS customer,
-			json_agg(json_build_object('city', seen.city, 'orders', seen.orders, 'lastOrder', seen.last_order)
+			json_agg(json_build_object('city', seen.city, 'orders', seen.orders,
+				'firstOrder', seen.first_order, 'lastOrder', seen.last_order)
 				ORDER BY seen.last_order) AS "spreadsheetCities",
 			customers.city AS "tablesCity"
 		FROM seen
