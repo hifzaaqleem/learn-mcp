@@ -5,7 +5,7 @@ import { withDatabase } from "../../src/db.ts";
 
 // Only the demo company: another test copies its rows to a second one.
 const query = async (sql: string) =>
-	(await withDatabase(env.DATABASE_URL, (db) => db.query(sql))).rows;
+	(await withDatabase(env.HYPERDRIVE.connectionString, (db) => db.query(sql))).rows;
 
 it("covers twelve full months", async () => {
 	const months = await query(

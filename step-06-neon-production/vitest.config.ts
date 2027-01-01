@@ -51,18 +51,20 @@ export default defineConfig({
 						miniflare: {
 							// No address can end in .invalid, so a test here can't reach a real database, and
 							// fails at once. Windows takes two seconds to refuse an unused port.
-							bindings: { ...testValues, DATABASE_URL: "postgresql://nobody@neon.invalid/none" },
+							bindings: testValues,
+							hyperdrives: { HYPERDRIVE: "postgresql://nobody:none@neon.invalid/none" },
 						},
 					}),
 				],
 				test: { name: "worker", include: ["test/*.test.ts"], provide: { migrations }, deps },
 			},
 			{
-				// Also inside the Workers runtime, with the address of this run's Neon branch.
+				// Also inside the Workers runtime, on this run's Neon branch and as the server's role.
+				// This address replaces the one in .env, so a test never reaches the dev branch.
 				plugins: [
 					cloudflareTest(({ inject }) => ({
 						config: true,
-						miniflare: { bindings: { ...testValues, DATABASE_URL: inject("databaseUrl") } },
+						miniflare: { bindings: testValues, hyperdrives: { HYPERDRIVE: inject("appDatabaseUrl") } },
 					})),
 				],
 				test: {

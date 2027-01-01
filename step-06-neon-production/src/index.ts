@@ -8,7 +8,7 @@ import { handleSsoPage, SSO_PAGE } from "./sso-page.ts";
 
 // One handler for everybody. It serves /mcp by default, and calls createServer for every
 // request, so nothing about a user or company stays in memory.
-const handler = createMcpHandler(() => createServer(env.AUTH_DB, env.DATABASE_URL), {
+const handler = createMcpHandler(() => createServer(env.AUTH_DB, env.HYPERDRIVE.connectionString), {
 	// Claude and ChatGPT call from their own servers, so no website needs to read this.
 	corsOptions: false,
 });

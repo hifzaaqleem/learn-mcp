@@ -2,5 +2,3 @@
 BETTER_AUTH_SECRET=generate-at-least-32-random-characters
 GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=your-google-client-secret
-# Neon: Connect > branch step-06-dev > Connection pooling on. The live Worker uses branch step-06.
-DATABASE_URL=postgresql://user:password@ep-example-pooler.region.aws.neon.tech/neondb?sslmode=verify-full

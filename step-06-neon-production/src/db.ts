@@ -4,10 +4,11 @@ import { Client } from "pg";
 export type Database = Pick<Client, "query">;
 
 // The only way the server reaches Neon. Each call opens its own connection and closes it,
-// because a Worker can't share one between requests. Neon's pooler keeps that cheap.
+// because a Worker can't share one between requests. That is cheap: it only goes to Hyperdrive,
+// which keeps the real connections to Neon open and lends one out for each transaction.
 //
 // READ ONLY makes Postgres itself refuse a write, whatever the SQL says. The time limit is
-// LOCAL, so it ends with the transaction and can't reach the pooler's next user.
+// LOCAL, so it ends with the transaction and can't reach the connection's next user.
 export async function withDatabase<T>(
 	url: string,
 	run: (db: Database) => Promise<T>,

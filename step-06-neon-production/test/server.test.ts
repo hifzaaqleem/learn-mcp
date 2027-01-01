@@ -1,4 +1,4 @@
-// What the server offers and how it fails, without Neon: DATABASE_URL points at nothing here.
+// What the server offers and how it fails, without Neon: HYPERDRIVE points at nothing here.
 // The answers themselves are tested in test/db/sales.test.ts.
 import { env, exports } from "cloudflare:workers";
 import { createMcpHandler } from "agents/mcp/server";
@@ -43,7 +43,7 @@ async function listTools(): Promise<Tool[]> {
 }
 
 it("builds a new server every time the factory is called", () => {
-	const create = () => createServer(env.AUTH_DB, env.DATABASE_URL);
+	const create = () => createServer(env.AUTH_DB, env.HYPERDRIVE.connectionString);
 	expect(create()).not.toBe(create());
 });
 
@@ -116,7 +116,7 @@ it("list_company_members says what to do when D1 fails", async () => {
 			throw new Error("D1 internal detail");
 		},
 	} as unknown as D1Database;
-	const handler = createMcpHandler(() => createServer(brokenD1, env.DATABASE_URL));
+	const handler = createMcpHandler(() => createServer(brokenD1, env.HYPERDRIVE.connectionString));
 	const log = vi.spyOn(console, "error").mockImplementation(() => {});
 	const response = await handler.fetch(
 		mcpRequest("tools/call", { name: "list_company_members", arguments: {} }),

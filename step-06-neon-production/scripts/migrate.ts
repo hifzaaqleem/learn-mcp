@@ -1,8 +1,8 @@
 // Brings a database up to date by running the files in db/migrations/ that it hasn't run yet,
 // in number order. The database remembers them in its schema_migrations table.
 //
-//   npm run db:migrate         the branch in .dev.vars (step-06-dev)
-//   npm run db:migrate:live    the branch in .dev.vars.production (step-06)
+//   npm run db:migrate         the branch in .env.owner (step-06-dev)
+//   npm run db:migrate:live    the branch in .env.owner.production (step-06)
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
@@ -116,7 +116,7 @@ export async function migrate(databaseUrl: string, folder = MIGRATIONS): Promise
 if (resolve(process.argv[1] ?? "") === import.meta.filename) {
 	const url = process.env.DATABASE_URL;
 	if (!url) {
-		console.error("DATABASE_URL is missing. See .dev.vars.example.");
+		console.error("DATABASE_URL is missing. See .env.example.");
 		process.exit(1);
 	}
 	// The host says which branch this is. The rest of the address holds the password.

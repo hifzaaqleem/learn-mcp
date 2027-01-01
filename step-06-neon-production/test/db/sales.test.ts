@@ -1,7 +1,7 @@
 // The sales tools through the whole Worker, with a real token and a real Neon branch.
 import { env, exports } from "cloudflare:workers";
 import { Client } from "pg";
-import { beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, inject, it } from "vitest";
 import type { Identity } from "../../src/identity.ts";
 import type { Answer, Comparison, Question, Schema } from "../../src/sales.ts";
 import { addMember, applyMigrations, makeToken, mcpRequest } from "../helpers.ts";
@@ -58,7 +58,7 @@ beforeAll(async () => {
 	omar = await addMember("admin");
 	newcomer = await addMember("admin");
 
-	const client = new Client({ connectionString: env.DATABASE_URL });
+	const client = new Client({ connectionString: inject("databaseUrl") });
 	// In the Workers runtime, closing a connection can fail its last read. A failed query still
 	// throws below.
 	client.on("error", () => {});

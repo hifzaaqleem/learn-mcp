@@ -28,8 +28,10 @@ export default defineConfig(({ mode }) => ({
 			BETTER_AUTH_SECRET: bindings.secret(),
 			GOOGLE_CLIENT_ID: bindings.secret(),
 			GOOGLE_CLIENT_SECRET: bindings.secret(),
-			// Neon Postgres, for business data. Locally the step-06-dev branch, live the step-06 branch.
-			DATABASE_URL: bindings.secret(),
+			// Neon Postgres, for business data, as the role stockroom_app. Live, Hyperdrive keeps the
+			// connections to the step-06 branch open and shares them. Locally there is no Hyperdrive:
+			// "npm run dev" goes straight to the step-06-dev branch, with the address in .env.
+			HYPERDRIVE: bindings.hyperdrive({ id: "1b01ed71b71a4147a4e6f2798f70d121" }),
 		},
 	},
 }));

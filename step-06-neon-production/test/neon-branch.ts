@@ -2,11 +2,14 @@
 // It starts from the project's default branch, which stays empty, so every run also proves
 // that the migrations work on a fresh branch.
 import type { TestProject } from "vitest/node";
-import { migrate } from "../scripts/migrate.ts";
+import { connect, migrate } from "../scripts/migrate.ts";
 
 declare module "vitest" {
 	interface ProvidedContext {
+		// As the owner, for migrations and test data.
 		databaseUrl: string;
+		// As stockroom_app, the role that the server uses.
+		appDatabaseUrl: string;
 	}
 }
 
@@ -70,11 +73,23 @@ export default async function setup(project: TestProject) {
 		const address = created.connection_uris[0]?.connection_uri;
 		if (!address) throw new Error("Neon gave no address for the test branch.");
 		const url = new URL(address);
-		// Through Neon's pooler, like the live server.
-		if (!url.hostname.includes("-pooler.")) url.hostname = url.hostname.replace(".", "-pooler.");
+		// Without Neon's pooler, because Hyperdrive does that job for the live server.
+		url.hostname = url.hostname.replace("-pooler.", ".");
 		url.searchParams.set("sslmode", "verify-full");
 		await migrate(url.href);
 		project.provide("databaseUrl", url.href);
+
+		// The migration gave the role a password that nobody knows. This one is for this branch only.
+		const app = new URL(url);
+		app.username = "stockroom_app";
+		app.password = `Aa1-${crypto.randomUUID()}`;
+		const owner = await connect(url.href);
+		try {
+			await owner.query(`ALTER ROLE stockroom_app PASSWORD '${app.password}'`);
+		} finally {
+			await owner.end();
+		}
+		project.provide("appDatabaseUrl", app.href);
 	} catch (error) {
 		await remove();
 		throw error;

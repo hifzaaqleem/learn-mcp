@@ -1,7 +1,7 @@
 // Copies the demo company's sales to another company, so that a signed-in user sees them.
 //
-//   npm run db:seed -- <company id>         on the branch in .dev.vars (step-06-dev)
-//   npm run db:seed:live -- <company id>    on the branch in .dev.vars.production (step-06)
+//   npm run db:seed -- <company id>         on the branch in .env.owner (step-06-dev)
+//   npm run db:seed:live -- <company id>    on the branch in .env.owner.production (step-06)
 import { resolve } from "node:path";
 import { connect, directUrl } from "./migrate.ts";
 
