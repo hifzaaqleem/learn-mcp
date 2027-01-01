@@ -12,7 +12,7 @@ const SCOPE_TEXT: Record<string, string> = {
 	email: "See your email address",
 	offline_access: "Stay connected until you disconnect it",
 	sales:
-		"Read your company's sales, including its customers' names and cities, and, if you are an admin, see who is in your company",
+		"Read your company's sales, including its customers' names and cities, add new orders, and, if you are an admin, see who is in your company",
 };
 
 export const isPagePath = (pathname: string) => PAGES.includes(pathname);
@@ -163,7 +163,7 @@ async function showPage(
 	const scopes = (query.get("scope") ?? "").split(" ").filter(Boolean);
 	return page(
 		"Connect an app",
-		`<p>An app that calls itself <strong>${escapeHtml(client.client_name ?? "Unnamed app")}</strong> wants to read the sales data of <strong>${escapeHtml(company.name)}</strong>.</p>
+		`<p>An app that calls itself <strong>${escapeHtml(client.client_name ?? "Unnamed app")}</strong> wants to use the sales data of <strong>${escapeHtml(company.name)}</strong>.</p>
 		<p>${whoIsAsking(clientId)} You will be sent to <code>${escapeHtml(destination(query.get("redirect_uri") ?? ""))}</code>.</p>
 		<p>It will be able to:</p>
 		<ul>${scopes.map((scope) => `<li>${escapeHtml(SCOPE_TEXT[scope] ?? scope)}</li>`).join("")}</ul>

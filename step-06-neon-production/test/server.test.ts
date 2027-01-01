@@ -47,18 +47,23 @@ it("builds a new server every time the factory is called", () => {
 	expect(create()).not.toBe(create());
 });
 
-it("offers six tools, and all of them only read", async () => {
+it("offers seven tools, and only create_order writes", async () => {
 	const tools = await listTools();
 	expect(tools.map(({ name }) => name).sort()).toEqual([
 		"answer_business_question",
 		"compare_designs",
+		"create_order",
 		"describe_schema",
 		"get_sales_summary",
 		"list_company_members",
 		"list_orders",
 	]);
 	for (const { name, annotations, description, outputSchema } of tools) {
-		expect(annotations, name).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+		expect(annotations, name).toMatchObject(
+			name === "create_order"
+				? { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
+				: { readOnlyHint: true, destructiveHint: false },
+		);
 		expect(description, name).toContain("Use when");
 		expect(outputSchema, name).toBeDefined();
 	}
@@ -72,6 +77,7 @@ it("has no input for SQL, a company or a user", async () => {
 	expect(Object.fromEntries(inputs)).toEqual({
 		answer_business_question: ["question", "from", "to", "limit"],
 		compare_designs: [],
+		create_order: ["customer", "items", "orderDate"],
 		describe_schema: [],
 		get_sales_summary: ["by", "from", "to", "limit"],
 		list_company_members: [],
@@ -106,6 +112,13 @@ it.each([
 	["list_orders", { customer: "  " }, "customer"],
 	["list_orders", { from: "2026-03-01", to: "2026-02-01" }, "Must not be after to"],
 	["list_orders", { cursor: "made-up" }, "leave cursor out"],
+	["create_order", { customer: "Ali Store", items: [] }, "at least one product"],
+	["create_order", { customer: " ", items: [{ product: "Rice", quantity: 1 }] }, "customer"],
+	["create_order", { customer: "Ali Store", items: [{ product: "Rice", quantity: 0 }] }, "quantity"],
+	["create_order", { customer: "Ali Store", items: [{ product: "Rice", quantity: 2.5 }] }, "quantity"],
+	["create_order", { customer: "Ali Store", orderDate: "2026-02-30", items: [{ product: "Rice", quantity: 1 }] }, "Must be a real date"],
+	["create_order", { customer: "Ali Store", items: [{ product: "Rice", quantity: 1, unitPrice: 900 }] }, "the price always comes from the product list"],
+	["create_order", { customer: "Ali Store", discount: 10, items: [{ product: "Rice", quantity: 1 }] }, "Unknown field discount"],
 ])("%s explains invalid input %#", async (tool, args, hint) => {
 	const result = await callTool(tool, args);
 	expect(result.isError).toBe(true);
@@ -127,6 +140,15 @@ it.each([
 	expect(result.content[0]?.text).toContain("Try once more");
 	expect(result.content[0]?.text).toContain("not that there are no sales");
 	expect(result.content[0]?.text).not.toMatch(/neon|nobody|connect/i);
+});
+
+it("create_order says that nothing was saved when Neon can't be reached", async () => {
+	const log = vi.spyOn(console, "error").mockImplementation(() => {});
+	const result = await callTool("create_order", { customer: "Ali Store", items: [{ product: "Rice", quantity: 1 }] });
+	log.mockRestore();
+	expect(result.isError).toBe(true);
+	expect(result.content[0]?.text).toContain("Nothing was saved");
+	expect(result.content[0]?.text).not.toMatch(/neon|nobody/i);
 });
 
 it("list_company_members says what to do when D1 fails", async () => {

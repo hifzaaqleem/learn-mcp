@@ -1,9 +1,19 @@
 import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { companyMemberSchema, listMembers } from "./companies.ts";
-import { type Database, withDatabase } from "./db.ts";
+import { CommitError, type Database, withDatabase } from "./db.ts";
 import { getIdentity } from "./identity.ts";
-import { listOrders, type OrderPage, orderPageSchema, readCursor } from "./orders.ts";
+import {
+	createOrder,
+	listOrders,
+	newOrderSchema,
+	type OrderPage,
+	orderPageSchema,
+	type Problems,
+	readCursor,
+	type SavedOrder,
+	savedOrderSchema,
+} from "./orders.ts";
 import {
 	type Answer,
 	answerQuestion,
@@ -24,6 +34,10 @@ import {
 } from "./sales.ts";
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+
+// It adds an order and changes nothing that exists, so it isn't destructive. But calling it twice
+// saves two orders, so it isn't idempotent, and an app should ask its user first.
+const ADDS_DATA = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 
 const NO_SALES =
 	"The user's company has no sales data yet. This isn't an error, and trying again won't help.";
@@ -96,6 +110,17 @@ function ordersText({ orders, total, nextCursor }: OrderPage): string {
 		nextCursor
 			? `There are more orders. For the next page, call list_orders with the same filters and cursor "${nextCursor}".`
 			: "This is the last page.",
+	].join("\n");
+}
+
+function savedText({ orderId, orderDate, customer, city, items, total }: SavedOrder): string {
+	return [
+		`Saved order ${orderId} for ${customer} in ${city}, dated ${orderDate}:`,
+		...items.map(
+			({ product, quantity, unitPrice, amount }) =>
+				`- ${quantity} x ${product} at ${rupees(unitPrice)} = ${rupees(amount)}`,
+		),
+		`Total: ${rupees(total)}. The prices are today's list prices.`,
 	].join("\n");
 }
 
@@ -260,6 +285,42 @@ export function createServer(authDb: D1Database, databaseUrl: string): McpServer
 				(db, company) => listOrders(db, company, filters, { after, limit }),
 				ordersText,
 			);
+		},
+	);
+
+	server.registerTool(
+		"create_order",
+		{
+			title: "Create an order",
+			description:
+				"Save one new order for a customer of the company, with its products and quantities. Use when the user clearly asks to record, place or add an order. Don't use it to estimate a price or to try something out: the order is real, and no tool can change or delete it. Customer and product names must match in full. If one doesn't, nothing is saved and the error suggests similar names: ask the user, don't guess. The price always comes from the product list and can't be sent. Call it once for each order, and afterwards tell the user the order number, the prices and the total.",
+			inputSchema: newOrderSchema,
+			outputSchema: savedOrderSchema,
+			annotations: ADDS_DATA,
+		},
+		async (order, ctx) => {
+			const company = getIdentity(ctx);
+			let result: SavedOrder | Problems;
+			try {
+				result = await withDatabase(databaseUrl, (db) => createOrder(db, company, order), "write");
+			} catch (error) {
+				return storageError(
+					"create_order",
+					error,
+					error instanceof CommitError
+						? "The connection failed at the last moment, so the order may or may not have been saved. Don't send it again yet. First use list_orders for this customer and date. Only if the order isn't there, create it again."
+						: "Could not save the order just now. Nothing was saved, not even a part of it. Try once more. If it fails again, tell the user that the order was not recorded.",
+				);
+			}
+			if ("problems" in result) {
+				return toolError(
+					["Nothing was saved. Fix this and call create_order again:", ...result.problems.map((problem) => `- ${problem}`)].join("\n"),
+				);
+			}
+			return {
+				content: [{ type: "text", text: savedText(result) }],
+				structuredContent: result,
+			};
 		},
 	);
 

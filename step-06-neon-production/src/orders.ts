@@ -149,3 +149,187 @@ export async function listOrders(
 				: null,
 	};
 }
+
+// ---------------------------------------------------------------------------------------------
+// create_order
+
+export const newOrderSchema = z.strictObject(
+	{
+		customer: z
+			.string()
+			.trim()
+			.min(1)
+			.max(200)
+			.describe("The customer's full name as it is stored, or their email address. Capitals don't matter."),
+		items: z
+			.array(
+				z.strictObject(
+					{
+						product: z
+							.string()
+							.trim()
+							.min(1)
+							.max(200)
+							.describe("The product's full name as it is stored, such as Basmati Rice 5kg. Capitals don't matter."),
+						quantity: z.number().int().min(1).max(100_000).describe("How many units, a whole number."),
+					},
+					{ error: unknownField },
+				),
+			)
+			.min(1, "An order needs at least one product.")
+			.max(50, "An order can have at most 50 products.")
+			.describe("What was ordered. Each product once."),
+		orderDate: z.iso
+			.date("Must be a real date, written YYYY-MM-DD.")
+			.optional()
+			.describe("The day of the order, YYYY-MM-DD, not in the future. Omit for today in Pakistan."),
+	},
+	{ error: unknownField },
+);
+export type NewOrder = z.infer<typeof newOrderSchema>;
+
+// A price in the input would be ignored otherwise, and the user would believe that it counted.
+function unknownField(issue: { code?: string; keys?: unknown }): string | undefined {
+	if (issue.code !== "unrecognized_keys") return undefined;
+	return `Unknown field ${(issue.keys as string[]).join(", ")}. A price or discount can't be set here: the price always comes from the product list. Tell the user so if they named one.`;
+}
+
+export const savedOrderSchema = z.object({
+	orderId: z.number().int(),
+	orderDate: z.string().describe("YYYY-MM-DD"),
+	customer: z.string(),
+	city: z.string(),
+	items: z.array(
+		z.object({
+			product: z.string(),
+			quantity: z.number().int(),
+			unitPrice: z.number().describe("Copied from the product's list price just now"),
+			amount: z.number(),
+		}),
+	),
+	total: z.number(),
+});
+export type SavedOrder = z.infer<typeof savedOrderSchema>;
+
+// What the model must fix before the order can be saved. All of it at once, not one by one.
+export interface Problems {
+	problems: string[];
+}
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+// Run it in one "write" transaction. Everything is checked before the first insert, and if an
+// insert still fails, the transaction undoes the ones before it.
+export async function createOrder(
+	db: Database,
+	{ companyId }: Company,
+	{ customer: who, items, orderDate }: NewOrder,
+): Promise<SavedOrder | Problems> {
+	const problems: string[] = [];
+
+	const { rows: today } = await db.query<{ day: string }>(
+		"SELECT to_char(now() AT TIME ZONE 'Asia/Karachi', 'YYYY-MM-DD') AS day",
+	);
+	const day = orderDate ?? today[0]?.day ?? "";
+	if (day > (today[0]?.day ?? "")) {
+		problems.push(`orderDate ${day} is in the future. Today is ${today[0]?.day}.`);
+	}
+
+	// A wrong guess would be saved, and no tool can undo it. So a name must match in full, and a
+	// part of one only gets suggestions. Another company's customer gives the same message as one
+	// who doesn't exist, because the query can't see either.
+	const { rows: customers } = await db.query<{ id: number; name: string; city: string }>(
+		`SELECT customer_id AS id, name, city FROM customers
+		 WHERE org_id = $1 AND (lower(name) = lower($2) OR lower(email) = lower($2))
+		 ORDER BY city LIMIT 6`,
+		[companyId, who],
+	);
+	const [customer] = customers;
+	if (!customer) {
+		problems.push(
+			`There is no customer "${who}". ${await suggest(db, companyId, "customers", who)} This tool can't add a customer.`,
+		);
+	} else if (customers.length > 1) {
+		problems.push(
+			`Several customers are called "${who}", in ${customers.map(({ city }) => city).join(", ")}. Ask the user for the right one's email address and send that as customer.`,
+		);
+	}
+
+	const { rows: products } = await db.query<{ id: number; name: string }>(
+		`SELECT product_id AS id, name FROM products
+		 WHERE org_id = $1 AND lower(name) = ANY (SELECT lower(wanted) FROM unnest($2::text[]) AS wanted)`,
+		[companyId, items.map(({ product }) => product)],
+	);
+	const lines = new Map<number, number>();
+	for (const { product, quantity } of items) {
+		const matches = products.filter(({ name }) => same(name, product));
+		// Two products may differ only in capitals. Then the exact spelling decides.
+		const found = matches.length > 1 ? matches.find(({ name }) => name === product) : matches[0];
+		if (found && lines.has(found.id)) {
+			problems.push(`"${found.name}" is listed twice. Send it once, with the whole quantity.`);
+		} else if (found) {
+			lines.set(found.id, quantity);
+		} else if (matches.length) {
+			problems.push(`"${product}" could be ${matches.map(({ name }) => `"${name}"`).join(" or ")}. Send the exact spelling.`);
+		} else {
+			problems.push(`There is no product "${product}". ${await suggest(db, companyId, "products", product)}`);
+		}
+	}
+
+	if (problems.length || !customer) return { problems };
+
+	const { rows: orders } = await db.query<{ id: number }>(
+		"INSERT INTO orders (org_id, customer_id, order_date) VALUES ($1, $2, $3) RETURNING order_id AS id",
+		[companyId, customer.id, day],
+	);
+	const orderId = orders[0]?.id;
+	// The price is read and copied in this one statement, so it can't change in between.
+	const { rows: saved } = await db.query<SavedOrder["items"][number]>(
+		`WITH saved AS (
+			INSERT INTO order_items (org_id, order_id, product_id, quantity, unit_price)
+			SELECT $1, $2, products.product_id, line.quantity, products.list_price
+			FROM unnest($3::int[], $4::int[]) AS line (product_id, quantity)
+			JOIN products ON products.org_id = $1 AND products.product_id = line.product_id
+			RETURNING product_id, quantity, unit_price
+		)
+		SELECT products.name AS product, saved.quantity, saved.unit_price::float8 AS "unitPrice",
+			(saved.quantity * saved.unit_price)::float8 AS amount
+		FROM saved JOIN products ON products.org_id = $1 AND products.product_id = saved.product_id
+		ORDER BY products.name`,
+		[companyId, orderId, [...lines.keys()], [...lines.values()]],
+	);
+	// A product deleted a moment ago would leave its line out. Throwing undoes the order too.
+	if (orderId === undefined || saved.length !== lines.size) throw new Error("Not every line was saved.");
+
+	return {
+		orderId,
+		orderDate: day,
+		customer: customer.name,
+		city: customer.city,
+		items: saved,
+		total: Number(saved.reduce((sum, { amount }) => sum + amount, 0).toFixed(2)),
+	};
+}
+
+// Names that share a word with the one that wasn't found.
+async function suggest(
+	db: Database,
+	companyId: string,
+	table: "customers" | "products",
+	name: string,
+): Promise<string> {
+	const { rows } = await db.query<{ name: string }>(
+		`SELECT name FROM ${table}
+		 WHERE org_id = $1 AND EXISTS (
+			SELECT 1 FROM regexp_split_to_table(lower($2), '\\s+') AS word
+			WHERE length(word) >= 3 AND strpos(lower(name), word) > 0
+		 )
+		 ORDER BY name LIMIT 5`,
+		[companyId, name],
+	);
+	if (rows.length) {
+		return `Similar names: ${rows.map(({ name }) => `"${name}"`).join(", ")}. Ask the user which one they mean.`;
+	}
+	const question = table === "customers" ? "quiet_customers" : "slow_products";
+	return `To see all ${table}, use answer_business_question with ${question}.`;
+}
