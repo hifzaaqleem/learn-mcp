@@ -47,13 +47,15 @@ it("builds a new server every time the factory is called", () => {
 	expect(create()).not.toBe(create());
 });
 
-it("offers four tools, and all of them only read", async () => {
+it("offers six tools, and all of them only read", async () => {
 	const tools = await listTools();
 	expect(tools.map(({ name }) => name).sort()).toEqual([
 		"answer_business_question",
 		"compare_designs",
 		"describe_schema",
+		"get_sales_summary",
 		"list_company_members",
+		"list_orders",
 	]);
 	for (const { name, annotations, description, outputSchema } of tools) {
 		expect(annotations, name).toMatchObject({ readOnlyHint: true, destructiveHint: false });
@@ -71,7 +73,9 @@ it("has no input for SQL, a company or a user", async () => {
 		answer_business_question: ["question", "from", "to", "limit"],
 		compare_designs: [],
 		describe_schema: [],
+		get_sales_summary: ["by", "from", "to", "limit"],
 		list_company_members: [],
+		list_orders: ["from", "to", "customer", "product", "limit", "cursor"],
 	});
 });
 
@@ -96,7 +100,22 @@ it.each([
 });
 
 it.each([
+	["get_sales_summary", {}, "by"],
+	["get_sales_summary", { by: "city" }, "month"],
+	["list_orders", { limit: 51 }, "<=50"],
+	["list_orders", { customer: "  " }, "customer"],
+	["list_orders", { from: "2026-03-01", to: "2026-02-01" }, "Must not be after to"],
+	["list_orders", { cursor: "made-up" }, "leave cursor out"],
+])("%s explains invalid input %#", async (tool, args, hint) => {
+	const result = await callTool(tool, args);
+	expect(result.isError).toBe(true);
+	expect(result.content[0]?.text).toContain(hint);
+});
+
+it.each([
 	["describe_schema", {}],
+	["list_orders", {}],
+	["get_sales_summary", { by: "month" }],
 	["answer_business_question", { question: "monthly_revenue" }],
 	["compare_designs", {}],
 ])("%s says what to do when Neon can't be reached", async (tool, args) => {

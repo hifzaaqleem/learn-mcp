@@ -2,8 +2,8 @@ import { z } from "zod";
 import type { Database } from "./db.ts";
 import type { Identity } from "./identity.ts";
 
-// Every SQL statement the tools can run is in this file. The model picks a question by name and
-// sends values, which travel separately as $1, $2 and so on. It never sends SQL.
+// Every SQL statement the tools can run is in this file and in orders.ts. The model picks a
+// question by name and sends values, which travel separately as $1, $2 and so on. It never sends SQL.
 
 // Whose sales. It must come from getIdentity, never from a tool's input.
 export type Company = Pick<Identity, "companyId">;
@@ -168,6 +168,49 @@ export async function answerQuestion(
 		total: total.rows[0],
 		firstSale: period.rows[0].first,
 		lastSale: period.rows[0].last,
+	};
+}
+
+// ---------------------------------------------------------------------------------------------
+// get_sales_summary
+
+// The same queries as above, so the two tools can't give different totals.
+const SUMMARIES = {
+	month: "monthly_revenue",
+	product: "top_products",
+	customer: "best_customers",
+} as const satisfies Record<string, Question>;
+
+export type SummaryBy = keyof typeof SUMMARIES;
+export const SUMMARY_BY = Object.keys(SUMMARIES) as [SummaryBy, ...SummaryBy[]];
+
+export const summarySchema = answerSchema.omit({ question: true, hasMore: true }).extend({
+	by: z.enum(SUMMARY_BY),
+	rows: answerSchema.shape.rows.describe(
+		"One row per month (newest first), product or customer (highest revenue first). share is its percentage of the total revenue",
+	),
+	// So that the rows always add up to the total, and the model needn't ask for all of them.
+	othersRevenue: z.number().describe("Revenue of everything beyond the limit, as one sum. 0 if nothing was left out"),
+});
+export type Summary = z.infer<typeof summarySchema>;
+
+const round = (value: number, digits: number) => Number(value.toFixed(digits));
+
+export async function summarizeSales(
+	db: Database,
+	company: Company,
+	by: SummaryBy,
+	options: { from?: string; to?: string; limit: number },
+): Promise<Summary> {
+	const { question, hasMore, rows, ...answer } = await answerQuestion(db, company, SUMMARIES[by], options);
+	const all = answer.total.revenue;
+	const shown = rows.reduce((sum, { revenue }) => sum + Number(revenue), 0);
+	return {
+		...answer,
+		by,
+		// Worked out here, because the model once got a share wrong.
+		rows: rows.map((row) => ({ ...row, share: all ? round((Number(row.revenue) / all) * 100, 1) : 0 })),
+		othersRevenue: hasMore ? round(all - shown, 2) : 0,
 	};
 }
 

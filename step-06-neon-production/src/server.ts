@@ -3,6 +3,7 @@ import { z } from "zod";
 import { companyMemberSchema, listMembers } from "./companies.ts";
 import { type Database, withDatabase } from "./db.ts";
 import { getIdentity } from "./identity.ts";
+import { listOrders, type OrderPage, orderPageSchema, readCursor } from "./orders.ts";
 import {
 	type Answer,
 	answerQuestion,
@@ -16,12 +17,30 @@ import {
 	QUESTION_NAMES,
 	type Schema,
 	schemaSchema,
+	SUMMARY_BY,
+	type Summary,
+	summarizeSales,
+	summarySchema,
 } from "./sales.ts";
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 
 const NO_SALES =
 	"The user's company has no sales data yet. This isn't an error, and trying again won't help.";
+
+// The period, for every tool that takes one.
+const PERIOD = {
+	from: z.iso
+		.date("Must be a real date, written YYYY-MM-DD.")
+		.optional()
+		.describe("Count only orders on or after this date, YYYY-MM-DD. Omit to start at the first sale."),
+	to: z.iso
+		.date("Must be a real date, written YYYY-MM-DD.")
+		.optional()
+		.describe("Count only orders on or before this date, YYYY-MM-DD. Omit to end at the latest sale."),
+};
+const inOrder = ({ from, to }: { from?: string; to?: string }) => !from || !to || from <= to;
+const NOT_IN_ORDER = { path: ["from"], message: "Must not be after to." };
 
 // A tool error, not a thrown one, so the model can read it and try again.
 // Input that breaks a schema never gets this far: the SDK returns it as a tool
@@ -64,6 +83,35 @@ function answerText({ question, rows, hasMore, total, firstSale, lastSale }: Ans
 	].join("\n");
 }
 
+function ordersText({ orders, total, nextCursor }: OrderPage): string {
+	if (total.orders === 0) {
+		return "No orders match. If you used filters, check the spelling of the name or try a wider period. Without filters, it means that the company has no orders yet.";
+	}
+	return [
+		`${total.orders} orders match, worth ${rupees(total.revenue)} in total. Newest first, ${orders.length} on this page:`,
+		...orders.map(
+			({ orderId, orderDate, customer, items, itemCount, total }) =>
+				`- ${orderId} | ${orderDate} | ${customer} | ${rupees(total)} | ${items.join(", ")}${itemCount > items.length ? ` and ${itemCount - items.length} more` : ""}`,
+		),
+		nextCursor
+			? `There are more orders. For the next page, call list_orders with the same filters and cursor "${nextCursor}".`
+			: "This is the last page.",
+	].join("\n");
+}
+
+function summaryText({ by, rows, total, othersRevenue, firstSale, lastSale }: Summary): string {
+	if (!lastSale) return NO_SALES;
+	const [first] = rows;
+	return [
+		`Sales by ${by}. Money is in Pakistani rupees, and share is a percentage of the total. The company's sales run from ${firstSale} to ${lastSale}.`,
+		...(first
+			? [Object.keys(first).join(" | "), ...rows.map((row) => Object.values(row).join(" | "))]
+			: ["Nothing matches these dates."]),
+		...(othersRevenue ? [`All others together: ${rupees(othersRevenue)}.`] : []),
+		`Total: ${total.orders} orders, ${rupees(total.revenue)}.`,
+	].join("\n");
+}
+
 function comparisonText(result: Comparison): string {
 	if (result.cities.length === 0) return NO_SALES;
 	const { spreadsheet, tables } = result.copiesOfCustomerDetails;
@@ -90,7 +138,7 @@ function comparisonText(result: Comparison): string {
 export function createServer(authDb: D1Database, databaseUrl: string): McpServer {
 	const server = new McpServer({ name: "learn-mcp-step-06", version: "0.6.0" });
 
-	// Shared by the three sales tools: runs the queries for the signed-in user's company, and
+	// Shared by all the sales tools: runs the queries for the signed-in user's company, and
 	// turns a database failure into an answer that the model can act on.
 	async function fromSales<T extends Record<string, unknown>>(
 		tool: string,
@@ -133,18 +181,11 @@ export function createServer(authDb: D1Database, databaseUrl: string): McpServer
 		{
 			title: "Answer a sales question",
 			description:
-				"Answer a question about the company's own sales with exact figures from its database. Use when the user asks about revenue, orders, products, customers, cities or prices, such as who bought the most last month. Choose the closest of ten fixed questions, and add dates to limit the period. Amounts are in Pakistani rupees. The result also gives the total orders and revenue for the whole period, and the dates of the first and latest sale, which shows what \"last month\" can mean for this data. It can't run other queries or SQL. To explain the tables use describe_schema, and for problems in the old spreadsheet use compare_designs.",
+				"Answer a question about the company's own sales with exact figures from its database. Use when the user asks about revenue, orders, products, customers, cities or prices, such as who bought the most last month. Choose the closest of ten fixed questions, and add dates to limit the period. Amounts are in Pakistani rupees. The result also gives the total orders and revenue for the whole period, and the dates of the first and latest sale, which shows what \"last month\" can mean for this data. It can't run other queries or SQL. For plain totals by month, product or customer prefer get_sales_summary, and to see the orders themselves use list_orders. To explain the tables use describe_schema, and for problems in the old spreadsheet use compare_designs.",
 			inputSchema: z
 				.object({
 					question: z.enum(QUESTION_NAMES).describe(`Which question to answer. ${QUESTION_GUIDE}.`),
-					from: z.iso
-						.date("Must be a real date, written YYYY-MM-DD.")
-						.optional()
-						.describe("Count only orders on or after this date, YYYY-MM-DD. Omit to start at the first sale."),
-					to: z.iso
-						.date("Must be a real date, written YYYY-MM-DD.")
-						.optional()
-						.describe("Count only orders on or before this date, YYYY-MM-DD. Omit to end at the latest sale."),
+					...PERIOD,
 					limit: z
 						.number()
 						.int()
@@ -153,10 +194,7 @@ export function createServer(authDb: D1Database, databaseUrl: string): McpServer
 						.default(12)
 						.describe("How many rows to return, 1 to 50. Defaults to 12, which is a year of months."),
 				})
-				.refine(({ from, to }) => !from || !to || from <= to, {
-					path: ["from"],
-					message: "Must not be after to.",
-				}),
+				.refine(inOrder, NOT_IN_ORDER),
 			outputSchema: answerSchema,
 			annotations: READ_ONLY,
 		},
@@ -167,6 +205,88 @@ export function createServer(authDb: D1Database, databaseUrl: string): McpServer
 				(db, company) => answerQuestion(db, company, question, options),
 				answerText,
 			),
+	);
+
+	server.registerTool(
+		"list_orders",
+		{
+			title: "List orders",
+			description:
+				"List the company's own orders, newest first, one page at a time. Each has its number, date, customer, products and value in Pakistani rupees. Use when the user wants to see or find particular orders, such as last week's orders, a customer's orders or the orders with a product in them. Filters can be combined. The result also gives the number and value of all matching orders, so don't fetch more pages only to add them up. Fetch the next page only if the user wants to see more. For totals by month, product or customer use get_sales_summary.",
+			inputSchema: z
+				.object({
+					...PERIOD,
+					customer: z
+						.string()
+						.trim()
+						.min(1)
+						.max(100)
+						.optional()
+						.describe("Only orders from customers whose name contains this text, such as Karachi. Capitals don't matter."),
+					product: z
+						.string()
+						.trim()
+						.min(1)
+						.max(100)
+						.optional()
+						.describe("Only orders with a product whose name contains this text, such as rice. Capitals don't matter."),
+					limit: z
+						.number()
+						.int()
+						.min(1)
+						.max(50)
+						.default(20)
+						.describe("How many orders on a page, 1 to 50. Defaults to 20."),
+					cursor: z
+						.string()
+						.max(300)
+						.optional()
+						.describe("nextCursor from the page before, unchanged and with the same filters. Omit for the first page."),
+				})
+				.refine(inOrder, NOT_IN_ORDER),
+			outputSchema: orderPageSchema,
+			annotations: READ_ONLY,
+		},
+		async ({ cursor, limit, ...filters }, ctx) => {
+			const after = cursor === undefined ? undefined : readCursor(cursor, filters);
+			if (cursor !== undefined && !after) {
+				return toolError(
+					"This cursor doesn't belong to these filters, or it was changed. Send nextCursor exactly as it was, with the same filters as before, or leave cursor out to start at the first page.",
+				);
+			}
+			return fromSales(
+				"list_orders",
+				ctx,
+				(db, company) => listOrders(db, company, filters, { after, limit }),
+				ordersText,
+			);
+		},
+	);
+
+	server.registerTool(
+		"get_sales_summary",
+		{
+			title: "Summarize sales",
+			description:
+				"Total the company's own sales by month, product or customer, with each one's share of the revenue. Use when the user asks for an overview or a report, such as sales per month, best products or biggest customers. Amounts are in Pakistani rupees. Whatever is beyond the limit is added up as others, so the result is complete and its sums and percentages are ready to quote. For other questions, such as prices, cities or quiet customers, use answer_business_question. To see the orders themselves use list_orders.",
+			inputSchema: z
+				.object({
+					by: z.enum(SUMMARY_BY).describe("What each row is: a month, a product or a customer."),
+					...PERIOD,
+					limit: z
+						.number()
+						.int()
+						.min(1)
+						.max(50)
+						.default(12)
+						.describe("How many rows to return, 1 to 50. Defaults to 12, which is a year of months."),
+				})
+				.refine(inOrder, NOT_IN_ORDER),
+			outputSchema: summarySchema,
+			annotations: READ_ONLY,
+		},
+		({ by, ...options }, ctx) =>
+			fromSales("get_sales_summary", ctx, (db, company) => summarizeSales(db, company, by, options), summaryText),
 	);
 
 	server.registerTool(
