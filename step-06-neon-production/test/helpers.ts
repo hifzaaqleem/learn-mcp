@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations, type D1Migration } from "cloudflare:test";
+import type { ServerContext } from "@modelcontextprotocol/server";
 import { inject } from "vitest";
 import { COMPANY_CLAIM, getAuth, mcpResource } from "../src/auth.ts";
 import type { Identity } from "../src/identity.ts";
@@ -39,6 +40,11 @@ export const authInfoFor = (identity: Identity) => ({
 	scopes: ["sales"],
 	extra: { identity },
 });
+
+// The same identity, as a tool gets it. For tests that use forTenant directly.
+export const ctxFor = (identity: Identity) =>
+	({ http: { authInfo: authInfoFor(identity) } }) as unknown as Pick<ServerContext, "http">;
+export const DEMO: Identity = { userId: "test", companyId: "demo", role: "member" };
 
 // Signed with the server's real key. Change one claim to test that exactly that one is checked.
 export async function makeToken(

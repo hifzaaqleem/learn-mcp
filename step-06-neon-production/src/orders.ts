@@ -237,7 +237,7 @@ export async function createOrder(
 
 	// A wrong guess would be saved, and no tool can undo it. So a name must match in full, and a
 	// part of one only gets suggestions. Another company's customer gives the same message as one
-	// who doesn't exist, because the query can't see either.
+	// who doesn't exist, because neither this query nor row-level security lets it see either.
 	const { rows: customers } = await db.query<{ id: number; name: string; city: string }>(
 		`SELECT customer_id AS id, name, city FROM customers
 		 WHERE org_id = $1 AND (lower(name) = lower($2) OR lower(email) = lower($2))

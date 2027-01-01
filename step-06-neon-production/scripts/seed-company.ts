@@ -23,14 +23,26 @@ export async function seedCompany(databaseUrl: string, companyId: string): Promi
 	const client = await connect(databaseUrl);
 	try {
 		await client.query("BEGIN");
+		// Row-level security shows one company at a time, also to this script. So it reads the demo
+		// rows as the demo company and adds them as the other one, all in the same transaction.
+		const actAs = (id: string) => client.query("SELECT set_config('app.tenant_id', $1, true)", [id]);
+		await actAs(companyId);
 		const { rowCount } = await client.query("SELECT 1 FROM customers WHERE org_id = $1 LIMIT 1", [
 			companyId,
 		]);
 		if (rowCount) return false;
 		for (const [table, columns] of Object.entries(TABLES)) {
+			await actAs(DEMO);
+			// As text, because JavaScript would turn dates and exact decimals into something else.
+			const { rows } = await client.query<{ copy: string }>(
+				`SELECT coalesce(json_agg(source), '[]')::text AS copy FROM ${table} AS source WHERE org_id = $1`,
+				[DEMO],
+			);
+			await actAs(companyId);
 			await client.query(
-				`INSERT INTO ${table} (org_id, ${columns}) SELECT $1, ${columns} FROM ${table} WHERE org_id = $2`,
-				[companyId, DEMO],
+				`INSERT INTO ${table} (org_id, ${columns})
+				 SELECT $1, ${columns} FROM json_populate_recordset(NULL::${table}, $2::json)`,
+				[companyId, rows[0]?.copy],
 			);
 		}
 		await client.query("COMMIT");

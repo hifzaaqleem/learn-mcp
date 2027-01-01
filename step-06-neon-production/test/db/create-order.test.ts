@@ -3,10 +3,10 @@
 import { env, exports } from "cloudflare:workers";
 import { Client } from "pg";
 import { beforeAll, expect, inject, it, vi } from "vitest";
-import { CommitError, type Database, withDatabase } from "../../src/db.ts";
+import { CommitError, type Database, tenantDatabase } from "../../src/db.ts";
 import type { Identity } from "../../src/identity.ts";
 import { createOrder, type OrderPage, type SavedOrder } from "../../src/orders.ts";
-import { addMember, applyMigrations, makeToken, mcpRequest } from "../helpers.ts";
+import { addMember, applyMigrations, ctxFor, makeToken, mcpRequest } from "../helpers.ts";
 
 const SHOP = `
 	INSERT INTO customers VALUES
@@ -125,8 +125,8 @@ it("treats another company's customer and product like ones that don't exist", a
 
 // The real createOrder, except that something happens just before the lines are saved.
 const halfway = (happens: (db: Database) => Promise<unknown>) =>
-	withDatabase(
-		env.HYPERDRIVE.connectionString,
+	tenantDatabase(env.HYPERDRIVE.connectionString)(
+		ctxFor(ali),
 		(db) => {
 			const query = async (sql: string, values?: unknown[]) => {
 				if (sql.includes("INSERT INTO order_items")) {
@@ -158,8 +158,8 @@ it.each([
 
 it("tells a failure at COMMIT apart, because then nobody knows if it was saved", async () => {
 	const log = vi.spyOn(console, "error").mockImplementation(() => {});
-	const error = await withDatabase(
-		env.HYPERDRIVE.connectionString,
+	const error = await tenantDatabase(env.HYPERDRIVE.connectionString)(
+		ctxFor(ali),
 		async (db) => {
 			// Not awaited, so the connection is gone when COMMIT is sent.
 			db.query("SELECT pg_terminate_backend(pg_backend_pid())").catch(() => {});

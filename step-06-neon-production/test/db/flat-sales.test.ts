@@ -1,11 +1,12 @@
 // The spreadsheet must really have the problems that the later migrations fix.
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
-import { withDatabase } from "../../src/db.ts";
+import { tenantDatabase } from "../../src/db.ts";
+import { ctxFor, DEMO } from "../helpers.ts";
 
 // Only the demo company: another test copies its rows to a second one.
 const query = async (sql: string) =>
-	(await withDatabase(env.HYPERDRIVE.connectionString, (db) => db.query(sql))).rows;
+	(await tenantDatabase(env.HYPERDRIVE.connectionString)(ctxFor(DEMO), (db) => db.query(sql))).rows;
 
 it("covers twelve full months", async () => {
 	const months = await query(

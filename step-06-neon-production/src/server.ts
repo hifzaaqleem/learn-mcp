@@ -1,7 +1,7 @@
 import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { companyMemberSchema, listMembers } from "./companies.ts";
-import { CommitError, type Database, withDatabase } from "./db.ts";
+import { CommitError, type Database, safeError, tenantDatabase } from "./db.ts";
 import { getIdentity } from "./identity.ts";
 import {
 	createOrder,
@@ -64,9 +64,9 @@ function toolError(text: string) {
 }
 
 // For when Neon or D1 itself fails. The cause goes to the Worker's logs, and the model
-// gets a message that says what to do next.
+// gets a message that says what to do next. Neither holds a customer's data.
 function storageError(tool: string, error: unknown, text: string) {
-	console.error(`${tool}: storage failed`, error instanceof Error ? error.message : error);
+	console.error(`${tool}: storage failed,`, safeError(error));
 	return toolError(text);
 }
 
@@ -161,6 +161,7 @@ function comparisonText(result: Comparison): string {
 // The handler calls this for every request, so no server or tool state outlives a request.
 // Which company it is always comes from getIdentity(ctx), never from a tool's input.
 export function createServer(authDb: D1Database, databaseUrl: string): McpServer {
+	const forTenant = tenantDatabase(databaseUrl);
 	const server = new McpServer({ name: "learn-mcp-step-06", version: "0.6.0" });
 
 	// Shared by all the sales tools: runs the queries for the signed-in user's company, and
@@ -171,10 +172,9 @@ export function createServer(authDb: D1Database, databaseUrl: string): McpServer
 		read: (db: Database, company: Company) => Promise<T>,
 		text: (result: T) => string,
 	) {
-		const company = getIdentity(ctx);
 		let result: T;
 		try {
-			result = await withDatabase(databaseUrl, (db) => read(db, company));
+			result = await forTenant(ctx, read);
 		} catch (error) {
 			return storageError(
 				tool,
@@ -299,10 +299,9 @@ export function createServer(authDb: D1Database, databaseUrl: string): McpServer
 			annotations: ADDS_DATA,
 		},
 		async (order, ctx) => {
-			const company = getIdentity(ctx);
 			let result: SavedOrder | Problems;
 			try {
-				result = await withDatabase(databaseUrl, (db) => createOrder(db, company, order), "write");
+				result = await forTenant(ctx, (db, company) => createOrder(db, company, order), "write");
 			} catch (error) {
 				return storageError(
 					"create_order",
