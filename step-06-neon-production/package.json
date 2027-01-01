@@ -1,0 +1,45 @@
+{
+	"name": "learn-mcp-step-06",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "cf dev",
+		"build": "cf build",
+		"deploy": "cf deploy",
+		"test": "vitest run",
+		"test:worker": "vitest run --project worker",
+		"typecheck": "cf workers types && tsc",
+		"db:migrate": "node --env-file=.dev.vars scripts/migrate.ts",
+		"db:migrate:live": "node --env-file=.dev.vars.production scripts/migrate.ts",
+		"db:seed": "node --env-file=.dev.vars scripts/seed-company.ts",
+		"db:seed:live": "node --env-file=.dev.vars.production scripts/seed-company.ts",
+		"auth:generate": "npx auth@1.7.31 generate --config scripts/auth-schema.ts --output .cloudflare/auth-schema.sql --yes"
+	},
+	"dependencies": {
+		"@better-auth/cimd": "1.7.31",
+		"@better-auth/mcp": "1.7.31",
+		"@better-auth/oauth-provider": "1.7.31",
+		"@better-auth/sso": "1.7.31",
+		"@modelcontextprotocol/server": "2.4.0",
+		"agents": "0.36.2",
+		"better-auth": "1.7.31",
+		"pg": "8.23.1",
+		"zod": "4.6.7"
+	},
+	"devDependencies": {
+		"@cloudflare/vite-plugin": "2.0.3",
+		"@cloudflare/vitest-plugin": "1.11.3",
+		"@types/node": "24.19.5",
+		"@types/pg": "8.23.1",
+		"cf": "1.1.0",
+		"typescript": "7.0.2",
+		"vite": "8.4.3",
+		"vitest": "5.1.2"
+	},
+	"engines": {
+		"node": "^22.23.0 || ^24.22.0 || ^26.12.0"
+	},
+	"overrides": {
+		"better-call": "1.4.6"
+	}
+}
