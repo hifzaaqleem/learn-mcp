@@ -3,7 +3,9 @@
 Live server: https://learn-mcp-step-04.aqleemhifza.workers.dev/mcp
 Route: Semester edition
 Hours: in class 4 · at home 7 · total 11
-Defence video: not recorded. These screenshots are my reference instead, with my answers under "Defence practice":
+Defence video: https://www.youtube.com/watch?v=ubDTZ1BBrA0 (4 minutes)
+
+Screenshots, with my practice answers under "Defence practice":
 
 - **It works in both apps:** [Claude](claude.png) and [ChatGPT](chatgpt.png)
 - **Signing in and approving:** [Claude, first account](claude-signin-first-account.png), [Claude, second account](claude-signin.png) and [ChatGPT](chatgpt-signin.png)
@@ -39,6 +41,7 @@ npm run typecheck
 npm test
 npm run deploy
 ```
+**Warning:** don't run `npm run deploy` yet. The live database doesn't have the SSO table, so sign-in could break. Apply `migrations/0002_sso.sql` to the live database first.
 
 The first deploy needed the three secrets in a git-ignored file (`npx cf deploy --secrets-file .dev.vars.production`), because `cf workers secrets update` works only once the Worker exists.
 
@@ -151,6 +154,8 @@ Practice: 1 B, 2 C, 3 D, 4 A, 5 B, 6 C, 7 A, 8 D, 9 C, 10 A, 11 B, 12 D, 13 C, 1
 
 ## Reflection
 
-- What I learned: An app can identify itself in two ways. With CIMD its identity comes from a web address it controls, but with DCR it registers itself and can use any name. That is why my server prefers CIMD, and why the approval page warns about apps that use DCR. I also learned that single sign-on (SSO) only proves who a person is. My own server still decides their company, their role and what they may do.
-- What was hard, and how I got past it: I couldn't switch to my second Google account, because the server remembered my first approval and skipped the page. A private window got me past it. After the security review the page was meant to show every time, but ChatGPT still skipped it, so I disconnected and connected again on the new version, and then it appeared. When I tested SSO, the MCP Inspector skipped the sign-in page too, because it had saved my old sign-in for the same address. Clearing its saved sign-in fixed it.
-- What I will learn next on my own: How to design database tables and write SQL, because the next step moves the server to a real business database.
+- What I learned: Apps can identify themselves in two main ways. With CIMD, an app's identity is tied to a website address it actually owns, whereas with DCR, an app registers on the fly and can call itself almost anything. That is why my server favors CIMD—and why the consent screen warns you about DCR apps. I also learned that signing in with SSO only tells you who the user is; my server still has to figure out which company they belong to, their role, and what they are allowed to do.
+
+- What was hard, and how I got past it: Switching to my second Google account was a pain because the flow remembered my first approval and bypassed the screen. Opening a private window solved that. Even after the security fix was supposed to force the prompt every time, ChatGPT still skipped it until I disconnected and reconnected to pick up the new version. Testing SSO hit the same snag in MCP Inspector, which cached my old login for that URL—clearing its saved session got the sign-in screen back.
+
+- What I will learn next on my own: Database table design and SQL, since the next step connects the server to a real business database.
